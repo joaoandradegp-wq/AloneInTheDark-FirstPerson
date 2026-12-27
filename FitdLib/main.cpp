@@ -3002,6 +3002,7 @@ extern bool g_hideModel;
 bool g_firstPersonHideBackground = false; // esconde so o fundo pintado; textos continuam
 bool g_mouseCapture = true;               // F4 solta / prende o mouse
 float g_mouseDX = 0.f;                    // movimento acumulado, lido em input.cpp
+float g_mouseDY = 0.f;                    // idem, vertical
 
 void firstPersonProcessEvents()
 {
@@ -3030,6 +3031,27 @@ static void firstPersonMouseTurn(tObject* actorPtr)
     }
 }
 
+static float g_fpPitch = 0.f;
+
+// olhar para cima/baixo: inclina a camera (1024 unidades = 360 graus)
+static float firstPersonMouseLook()
+{
+    float& pitch = g_fpPitch;              // positivo = olhando para cima
+    const float sensitivity = 0.6f;        // use -0.6f para inverter o eixo
+    const float maxUp = 100.f;             // ~35 graus
+    const float maxDown = 220.f;           // ~77 graus
+
+    float dy = g_mouseDY;
+    if (dy > 250.f) dy = 250.f;
+    if (dy < -250.f) dy = -250.f;
+    g_mouseDY = 0.f;
+
+    pitch -= dy * sensitivity;
+    if (pitch > maxUp) pitch = maxUp;
+    if (pitch < -maxDown) pitch = -maxDown;
+    return pitch;
+}
+
 void firstPersonApply()
 {
     static bool wasOn = false;
@@ -3053,7 +3075,7 @@ void firstPersonApply()
     int y = actorPtr->worldY + actorPtr->stepY - (height * 7) / 8; // Y negativo = para cima
     int z = actorPtr->worldZ + actorPtr->stepZ;
 
-    SetAngleCamera(0, (g_firstPersonFlip ? 0 : 0x200) - actorPtr->beta, 0);
+    SetAngleCamera(-(int)firstPersonMouseLook(), (g_firstPersonFlip ? 0 : 0x200) - actorPtr->beta, 0);
     SetPosCamera(x, y, z);
     SetProjection(160, 100, 0, 180, 216);
 }
@@ -3347,25 +3369,10 @@ static void firstPersonScreenPoly(const float (*p)[2], int n, float dx, float dy
     osystem_fillPoly(back, n, color, 0);
 }
 
-// bracos do personagem balancando enquanto ele corre
-static void firstPersonDrawArms()
+// mesmo ritmo da animacao em 3a pessoa: uma volta da animacao = um balanco completo
+static void firstPersonAnimPhase(tObject* player, float& phase)
 {
-    static float phase = 0.f;
-    static float show = 0.f; // 0 = escondidos, 1 = na tela
-
-    tObject* player = &ListObjets[currentCameraTargetActor];
-    const bool running = player->trackMode == 1 && player->speed == 5;
-
-    show += running ? 0.25f : -0.2f;
-    if (show > 1.f) show = 1.f;
-    if (show <= 0.f)
-    {
-        show = 0.f;
-        phase = 0.f;
-        return;
-    }
-    // mesmo ritmo da animacao em 3a pessoa: uma volta da animacao = um balanco completo
-    if (running && player->ANIM != -1 && player->bodyNum != -1)
+    if (player->ANIM != -1 && player->bodyNum != -1)
     {
         sAnimation* anim = HQR_Get(HQ_Anims, player->ANIM);
         sBody* body = HQR_Get(HQ_Bodys, player->bodyNum);
@@ -3386,6 +3393,283 @@ static void firstPersonDrawArms()
                 phase = 6.2831853f * (before + elapsed) / total;
         }
     }
+}
+
+// pernas e quadril em 3D, presos aos pes do personagem
+static void firstPersonDrawLegs()
+{
+    tObject* player = &ListObjets[currentCameraTargetActor];
+    static float phase = 0.f;
+    float stride = 0.f;
+    if (player->trackMode == 1 && player->speed != 0)
+    {
+        firstPersonAnimPhase(player, phase);
+        stride = player->speed == 5 ? 0.17f : 0.10f;
+    }
+
+    // tudo proporcional a altura do personagem
+    const float h = (float)(player->zv.ZVY2 - player->zv.ZVY1);
+    const float baseX = (float)(player->worldX + player->stepX);
+    const float baseY = (float)(player->worldY + player->stepY);
+    const float baseZ = (float)(player->worldZ + player->stepZ);
+    const int yaw = ((g_firstPersonFlip ? 0 : 0x200) - player->beta) & 0x3FF;
+    const float angle = yaw * 6.2831853f / 1024.f;
+    const float s = sinf(angle), c = cosf(angle);
+
+    // p = { lado (direita +), altura, frente }
+    auto quad = [&](const float* a, const float* b, const float* d, const float* e, int color)
+    {
+        const float* local[4] = { a, b, d, e };
+        float q[4][3];
+        for (int i = 0; i < 4; i++)
+        {
+            q[i][0] = baseX + (local[i][0] * c + local[i][2] * s) * h;
+            q[i][1] = baseY - local[i][1] * h;
+            q[i][2] = baseZ + (local[i][2] * c - local[i][0] * s) * h;
+        }
+        firstPersonQuad(q, color);
+    };
+
+    // bloco que afina de baixo (centro a, meia largura aw, meia espessura ad) para cima (b)
+    auto part = [&](float ax, float au, float af, float aw, float ad,
+                    float bx, float bu, float bf, float bw, float bd, int color)
+    {
+        float v[8][3] = {
+            { ax - aw, au, af - ad }, { ax + aw, au, af - ad }, { ax + aw, au, af + ad }, { ax - aw, au, af + ad },
+            { bx - bw, bu, bf - bd }, { bx + bw, bu, bf - bd }, { bx + bw, bu, bf + bd }, { bx - bw, bu, bf + bd } };
+        quad(v[0], v[1], v[5], v[4], firstPersonShade(color, 0.85f));
+        quad(v[1], v[2], v[6], v[5], firstPersonShade(color, 0.8f));
+        quad(v[2], v[3], v[7], v[6], color);
+        quad(v[3], v[0], v[4], v[7], firstPersonShade(color, 0.8f));
+        quad(v[4], v[5], v[6], v[7], color);
+    };
+
+    const bool emily = g_gameId == AITD1 && CVars[getCVarsIdx(CHOOSE_PERSO)] == 1;
+    const int legColor = emily ? firstPersonColor(149, 96, 70) : firstPersonColor(66, 96, 96);
+    const int shoeColor = emily ? firstPersonColor(62, 25, 14) : firstPersonColor(45, 45, 39);
+    const float thick = emily ? 0.72f : 1.f; // Emily tem pernas mais finas
+
+    for (int side = 0; side < 2; side++)
+    {
+        const float x = side ? -0.055f : 0.055f;
+        const float p = phase + (side ? 3.14159f : 0.f);
+        const float step = sinf(p) * stride * (emily ? 0.6f : 1.f);
+        const float lift = stride > 0.f && cosf(p) > 0.f ? cosf(p) * stride * 0.12f : 0.f;
+
+        const float footF = step + 0.01f, footU = 0.04f + lift;
+        // quadril, joelho e tornozelo na mesma linha: a perna fica reta
+        const float hipF = -0.09f;
+        auto legF = [&](float u) { return footF + (hipF - footF) * (u - footU) / (0.48f - footU); };
+
+        if (emily)
+        {
+            // so a canela, abaixo da barra: a coxa fica dentro da saia
+            part(x, footU, footF, 0.018f, 0.020f, x, 0.29f, legF(0.29f), 0.027f, 0.028f, legColor);
+        }
+        else
+        {
+            part(x, 0.27f, legF(0.27f), 0.034f, 0.035f, x, 0.48f, hipF, 0.040f, 0.038f, legColor);
+            part(x, footU, footF, 0.027f, 0.028f, x, 0.27f, legF(0.27f), 0.034f, 0.035f, legColor);
+        }
+
+        // sapato: contorno arredondado, mais largo que o tornozelo
+        const float w = 0.040f * thick, u0 = 0.004f + lift;
+        const float out[6][2] = { { -0.7f, -0.030f }, { 0.7f, -0.030f }, { 1.f, 0.055f },
+                                  { 0.45f, 0.100f }, { -0.45f, 0.100f }, { -1.f, 0.055f } };
+        float low[6][3], high[6][3];
+        for (int i = 0; i < 6; i++)
+        {
+            low[i][0] = high[i][0] = x + out[i][0] * w;
+            low[i][2] = high[i][2] = footF + out[i][1];
+            low[i][1] = u0;
+            high[i][1] = u0 + 0.035f;
+        }
+        for (int i = 0; i < 6; i++)
+            quad(low[i], low[(i + 1) % 6], high[(i + 1) % 6], high[i], firstPersonShade(shoeColor, 0.8f));
+        quad(high[0], high[1], high[2], high[5], shoeColor);
+        quad(high[5], high[2], high[3], high[4], firstPersonShade(shoeColor, 1.15f));
+    }
+
+    // tronco recuado, para nao tampar as pernas
+    if (emily)
+    {
+        part(0.f, 0.29f, -0.050f, 0.090f, 0.035f, 0.f, 0.48f, -0.095f, 0.072f, 0.030f, firstPersonColor(36, 55, 44));
+        part(0.f, 0.47f, -0.160f, 0.072f, 0.030f, 0.f, 0.56f, -0.185f, 0.078f, 0.028f, firstPersonColor(40, 40, 36));
+    }
+    else
+    {
+        part(0.f, 0.45f, -0.145f, 0.082f, 0.040f, 0.f, 0.56f, -0.185f, 0.092f, 0.030f, firstPersonColor(40, 62, 47));
+        const float a[3] = { -0.010f, 0.562f, -0.180f }, b[3] = { 0.010f, 0.562f, -0.180f };
+        const float d[3] = { 0.030f, 0.562f, -0.156f }, e[3] = { -0.030f, 0.562f, -0.156f };
+        quad(a, b, d, e, firstPersonColor(100, 8, 35)); // colete
+    }
+}
+
+// corpo 3D do item que esta na mao, ou nullptr
+static sBody* firstPersonHandBody()
+{
+    const int item = inHandTable[currentInventory];
+    if (item == -1)
+        return nullptr;
+    const int body = ListWorldObjets[item].foundBody;
+    if (body == -1)
+        return nullptr;
+    return HQR_Get(HQ_Bodys, body);
+}
+
+// posicao do item e das maos; itens compridos (rifle, espada) apontam para a frente
+struct sHandPose
+{
+    int turn, tilt;
+    float x, y, z;            // posicao do modelo na frente da camera
+    float gripX, gripY;       // mao direita, na tela 320x200
+    float supportX, supportY; // mao esquerda, ao mirar
+    float aim;                // 0 = segurando, 1 = mirando com as duas maos
+    bool isLong;
+};
+
+static float g_fpAim = 0.f;
+static float g_fpRun = 0.f;      // 1 = correndo com a arma
+static float g_fpRunPhase = 0.f; // balanco da corrida
+
+static bool firstPersonHandPose(sHandPose& pose)
+{
+    sBody* body = firstPersonHandBody();
+    if (!body)
+        return false;
+
+    const ZVStruct16& zv = body->m_zv;
+    const float sizeX = (float)(zv.ZVX2 - zv.ZVX1);
+    const float sizeY = (float)(zv.ZVY2 - zv.ZVY1);
+    const float sizeZ = (float)(zv.ZVZ2 - zv.ZVZ1);
+    const bool alongZ = sizeZ >= sizeX;
+    const float length = alongZ ? sizeZ : sizeX;
+    const float width = alongZ ? sizeX : sizeZ;
+    float size = length > sizeY ? length : sizeY;
+    if (size < 1.f)
+        return false;
+
+    pose.isLong = length > width * 2.5f && length > sizeY * 2.5f;
+    const float k = pose.isLong ? g_fpAim : 0.f;
+    const float r = pose.isLong ? g_fpRun * (1.f - k) : 0.f; // mirar tem prioridade
+    pose.aim = k > r ? k : r; // quanto a mao esquerda esta na arma
+    const float bob = sinf(g_fpRunPhase) * g_fpRun * (1.f - k);
+
+    // ajustes: posicao da mao, inclinacao e giro (1024 = 360 graus)
+    // correndo: arma atravessada no peito, com o cano para cima
+    pose.gripX = 248.f - 40.f * k - 20.f * r + bob * 4.f;
+    pose.gripY = 160.f - 8.f * k + 12.f * r + fabsf(bob) * 9.f;
+    pose.tilt = pose.isLong ? (int)(40.f + 170.f * r) : 70;
+    const int inward = (int)(60.f - 35.f * k + 85.f * r);
+    pose.turn = (alongZ ? 512 : 768) + inward; // cano para a frente
+
+    // ponto do modelo que fica na mao: perto da coronha nos itens compridos
+    float gx = (zv.ZVX1 + zv.ZVX2) * 0.5f;
+    const float gy = (zv.ZVY1 + zv.ZVY2) * 0.5f;
+    float gz = (zv.ZVZ1 + zv.ZVZ2) * 0.5f;
+    float ax = 0.f, az = 0.f; // do ponto da mao ate o apoio no cano
+    if (pose.isLong)
+    {
+        if (alongZ) { gz = zv.ZVZ1 + sizeZ * 0.75f; az = -sizeZ * 0.35f; }
+        else        { gx = zv.ZVX1 + sizeX * 0.75f; ax = -sizeX * 0.35f; }
+    }
+
+    const float toRad = 6.2831853f / 1024.f;
+    const float ct = cosf(pose.turn * toRad), st = sinf(pose.turn * toRad);
+    const float ca = cosf(pose.tilt * toRad), sa = sinf(pose.tilt * toRad);
+    auto rotate = [&](float x, float y, float z, float* out)
+    {
+        const float rz = x * st + z * ct;
+        out[0] = x * ct - z * st;
+        out[1] = y * ca - rz * sa;
+        out[2] = y * sa + rz * ca;
+    };
+
+    float grip[3], offset[3];
+    rotate(gx, gy, gz, grip);
+    rotate(ax, 0.f, az, offset);
+
+    const float distance = pose.isLong ? size * 1.1f : size * 216.f / 55.f;
+    const float handX = (pose.gripX - 160.f) * distance / 216.f;
+    const float handY = (pose.gripY - 100.f) * distance / 216.f;
+    pose.x = handX - grip[0];
+    pose.y = handY - grip[1];
+    pose.z = distance - grip[2];
+    pose.supportX = 160.f + (handX + offset[0]) * 216.f / (distance + offset[2]);
+    pose.supportY = 100.f + (handY + offset[1]) * 216.f / (distance + offset[2]);
+    return true;
+}
+
+// desenha o item na mao direita, com o mesmo modelo do inventario
+static void firstPersonDrawHandItem()
+{
+    // levanta a arma enquanto a acao (espaco / botao esquerdo) esta pressionada
+    g_fpAim += Click ? 0.25f : -0.2f;
+    if (g_fpAim > 1.f) g_fpAim = 1.f;
+    if (g_fpAim < 0.f) g_fpAim = 0.f;
+
+    const tObject* player = &ListObjets[currentCameraTargetActor];
+    const bool running = player->trackMode == 1 && player->speed == 5;
+    g_fpRun += running ? 0.2f : -0.2f;
+    if (g_fpRun > 1.f) g_fpRun = 1.f;
+    if (g_fpRun < 0.f) g_fpRun = 0.f;
+    g_fpRunPhase = running ? g_fpRunPhase + 0.35f : 0.f;
+
+    sHandPose pose;
+    if (!firstPersonHandPose(pose))
+        return;
+    sBody* body = firstPersonHandBody();
+
+    // camera propria, so para o item (nao muda com o olhar para cima/baixo)
+    const int angleX = transformX, angleY = transformY, angleZ = transformZ;
+    const int posX = translateX, posY = translateY, posZ = translateZ;
+    const int centerX = cameraCenterX, centerY = cameraCenterY;
+    const int persp = cameraPerspective, fovX = cameraFovX, fovY = cameraFovY;
+
+    SetAngleCamera(0, 0, 0);
+    SetPosCamera(0, 0, 0);
+    SetProjection(160, 100, 0, 216, 216);
+
+    extern bool g_fpViewModel;
+    g_fpViewModel = true;
+    AffObjet((int)pose.x, (int)pose.y, (int)pose.z, pose.tilt, pose.turn, 0, body);
+    g_fpViewModel = false;
+
+    SetAngleCamera(angleX, angleY, angleZ);
+    SetPosCamera(posX, posY, posZ);
+    SetProjection(centerX, centerY, persp, fovX, fovY);
+
+    // dedos por cima do item, fechando a mao
+    const bool emily = g_gameId == AITD1 && CVars[getCVarsIdx(CHOOSE_PERSO)] == 1;
+    const int skin = emily ? firstPersonColor(149, 96, 70) : firstPersonColor(141, 111, 89);
+    static const float fingers[4][2] = { { -9, -2 }, { 3, -8 }, { 8, 1 }, { -4, 8 } };
+    firstPersonScreenPoly(fingers, 4, pose.gripX, pose.gripY, 50.001f, false, skin);
+    if (pose.aim > 0.5f)
+        firstPersonScreenPoly(fingers, 4, pose.supportX, pose.supportY, 50.001f, false, skin);
+}
+
+// bracos do personagem balancando enquanto ele corre
+static void firstPersonDrawArms()
+{
+    static float phase = 0.f;
+    static float show = 0.f; // 0 = escondidos, 1 = na tela
+
+    tObject* player = &ListObjets[currentCameraTargetActor];
+    const bool running = player->trackMode == 1 && player->speed == 5;
+
+    show += running ? 0.25f : -0.2f;
+    if (show > 1.f) show = 1.f;
+    sHandPose pose;
+    const bool holding = firstPersonHandPose(pose); // o braco direito segura o item
+    if (show <= 0.f)
+    {
+        show = 0.f;
+        phase = 0.f;
+        if (!holding)
+            return;
+    }
+    if (running)
+        firstPersonAnimPhase(player, phase);
 
     // CHOOSE_PERSO: 0 = Carnby, 1 = Emily
     const bool emily = g_gameId == AITD1 && CVars[getCVarsIdx(CHOOSE_PERSO)] == 1;
@@ -3419,10 +3703,26 @@ static void firstPersonDrawArms()
     for (int side = 0; side < 2; side++)
     {
         const bool mirror = side == 1;
-        const float swing = sinf(phase + (mirror ? 3.14159f : 0.f));
+        const bool grip = holding && !mirror;
+        const bool support = holding && mirror && pose.aim > 0.f;
+        const float visible = grip || support ? 1.f : show;
+        if (visible <= 0.f)
+            continue;
+        const float swing = grip || support ? 0.f : sinf(phase + (mirror ? 3.14159f : 0.f));
         const float spread = 46.f; // afastamento do centro (maior = bracos mais separados)
-        const float dx = spread + swing * 6.f;
-        const float dy = swing * 24.f + (1.f - show) * 90.f;
+        float dx = spread + swing * 6.f;
+        float dy = swing * 24.f + (1.f - visible) * 90.f;
+        // o centro da mao no desenho fica em (229, 144)
+        if (grip)
+        {
+            dx = pose.gripX - 229.f;
+            dy = pose.gripY - 144.f;
+        }
+        if (support) // a mao esquerda sobe de baixo ate o cano
+        {
+            dx = 320.f - pose.supportX - 229.f;
+            dy = pose.supportY - 144.f + (1.f - pose.aim) * 90.f;
+        }
 
         firstPersonScreenPoly(armTop, 4, dx, dy, 62.f, mirror, sleeve);
         firstPersonScreenPoly(armSide, 4, dx, dy, 61.f, mirror, shade);
@@ -3592,7 +3892,11 @@ void AllRedraw(int flagFlip)
 	{
 		firstPersonDrawWalls();
 		if (currentCameraTargetActor != -1)
+		{
+			firstPersonDrawLegs();
 			firstPersonDrawArms();
+			firstPersonDrawHandItem();
+		}
 	}
 
 	if(drawTextOverlay())

@@ -69,6 +69,7 @@ void readKeyboard(void)
         extern bool g_firstPerson;
         extern bool g_mouseCapture;
         extern float g_mouseDX;
+        extern float g_mouseDY;
         extern bool g_firstPersonHideBackground; // so e verdadeiro durante o jogo, nao nos menus
 
         // no menu do ESC, inventario e livros o ponteiro fica solto
@@ -78,9 +79,16 @@ void readKeyboard(void)
             SDL_SetWindowRelativeMouseMode(gWindowBGFX, capture);
 
         float dx = 0.f, dy = 0.f;
-        SDL_GetRelativeMouseState(&dx, &dy);
+        const SDL_MouseButtonFlags buttons = SDL_GetRelativeMouseState(&dx, &dy);
         if (capture)
+        {
             g_mouseDX += dx;
+            g_mouseDY += dy;
+
+            // botao esquerdo = barra de espaco (acao escolhida no inventario)
+            if (buttons & SDL_BUTTON_LMASK)
+                Click = 1;
+        }
     }
 
     debuggerVar_fastForward = false;

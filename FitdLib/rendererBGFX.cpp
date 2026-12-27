@@ -921,8 +921,12 @@ void osystem_flushPendingPrimitives()
 
 // Em 1a pessoa a profundidade precisa variar de forma linear na tela (1/z).
 // Com z direto, poligonos grandes (tabuas, tapete) se atravessavam conforme o angulo.
+bool g_fpViewModel = false; // item na mao: sempre na frente do cenario
+
 static float fpDepth(float z)
 {
+    if (g_fpViewModel)
+        return z * 0.05f;
     extern bool g_firstPerson;
     if (!g_firstPerson)
         return z;
