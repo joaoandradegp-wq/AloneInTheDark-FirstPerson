@@ -3389,17 +3389,32 @@ static void firstPersonDrawArms()
 
     // CHOOSE_PERSO: 0 = Carnby, 1 = Emily
     const bool emily = g_gameId == AITD1 && CVars[getCVarsIdx(CHOOSE_PERSO)] == 1;
-    int sleeve = firstPersonColor(36, 52, 40); // verde da jaqueta, nos dois personagens
-    int shade = firstPersonColor(24, 36, 28);
-    int cuff = emily ? firstPersonColor(58, 76, 60) : firstPersonColor(180, 176, 160);
-    int skin = firstPersonColor(176, 116, 84);
-    int skinShade = firstPersonColor(132, 82, 60);
+    // cores de cada personagem (ajuste o RGB aqui)
+    int sleeve = emily ? firstPersonColor(51, 51, 44) : firstPersonColor(40, 62, 47);
+    int shade = emily ? firstPersonColor(40, 40, 36) : firstPersonColor(36, 55, 44);
+    int cuff = emily ? firstPersonColor(51, 51, 44) : firstPersonColor(40, 62, 47);
+    int skin = emily ? firstPersonColor(149, 96, 70) : firstPersonColor(141, 111, 89);
+    int skinShade = emily ? firstPersonColor(134, 85, 59) : firstPersonColor(120, 92, 72);
 
-    static const float armTop[4][2] = { { 258, 250 }, { 222, 160 }, { 246, 150 }, { 318, 244 } };
-    static const float armSide[4][2] = { { 318, 244 }, { 246, 150 }, { 258, 151 }, { 344, 240 } };
-    static const float cuffBand[4][2] = { { 226, 170 }, { 222, 160 }, { 246, 150 }, { 252, 158 } };
-    static const float hand[6][2] = { { 222, 160 }, { 213, 148 }, { 215, 137 }, { 228, 132 }, { 242, 139 }, { 246, 150 } };
-    static const float fingers[4][2] = { { 213, 148 }, { 215, 137 }, { 228, 132 }, { 224, 146 } };
+    // Carnby: braco mais largo
+    static const float carnbyTop[4][2] = { { 258, 250 }, { 222, 160 }, { 246, 150 }, { 318, 244 } };
+    static const float carnbySide[4][2] = { { 318, 244 }, { 246, 150 }, { 258, 151 }, { 344, 240 } };
+    static const float carnbyCuff[4][2] = { { 226, 170 }, { 222, 160 }, { 246, 150 }, { 252, 158 } };
+    static const float carnbyHand[6][2] = { { 222, 160 }, { 213, 148 }, { 215, 137 }, { 228, 132 }, { 242, 139 }, { 246, 150 } };
+    static const float carnbyFingers[4][2] = { { 213, 148 }, { 215, 137 }, { 228, 132 }, { 224, 146 } };
+
+    // Emily: braco e mao mais finos
+    static const float emilyTop[4][2] = { { 270, 250 }, { 225, 159 }, { 243, 151 }, { 310, 244 } };
+    static const float emilySide[4][2] = { { 310, 244 }, { 243, 151 }, { 254, 152 }, { 332, 240 } };
+    static const float emilyCuff[4][2] = { { 229, 168 }, { 225, 159 }, { 243, 151 }, { 248, 158 } };
+    static const float emilyHand[6][2] = { { 225, 159 }, { 218, 148 }, { 219, 138 }, { 228, 134 }, { 239, 140 }, { 243, 151 } };
+    static const float emilyFingers[4][2] = { { 218, 148 }, { 219, 138 }, { 228, 134 }, { 226, 146 } };
+
+    const float (*armTop)[2] = emily ? emilyTop : carnbyTop;
+    const float (*armSide)[2] = emily ? emilySide : carnbySide;
+    const float (*cuffBand)[2] = emily ? emilyCuff : carnbyCuff;
+    const float (*hand)[2] = emily ? emilyHand : carnbyHand;
+    const float (*fingers)[2] = emily ? emilyFingers : carnbyFingers;
 
     for (int side = 0; side < 2; side++)
     {
