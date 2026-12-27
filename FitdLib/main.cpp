@@ -3527,6 +3527,7 @@ struct sHandPose
     float gripX, gripY;       // mao direita, na tela 320x200
     float supportX, supportY; // mao esquerda, ao mirar
     float aim;                // 0 = segurando, 1 = mirando com as duas maos
+    float drop;               // quanto a arma inteira desce na tela ao mirar
     bool isLong;
 };
 
@@ -3564,11 +3565,11 @@ static bool firstPersonHandPose(sHandPose& pose)
     // correndo: arma atravessada no peito, com o cano para cima
     // rifle: descanso (m), mirando (k) e correndo (r)
     const float m = 1.f - k - r;
-    pose.gripX = (pose.isLong ? 232.f * m + 164.f * k + 228.f * r : 248.f) + bob * 4.f + step * 5.f;
-    pose.gripY = (pose.isLong ? 200.f * m + 190.f * k + 172.f * r : 160.f) + fabsf(bob) * 9.f + fabsf(step) * 6.f;
+    pose.gripX = (pose.isLong ? 232.f * m + 236.f * k + 228.f * r : 248.f) + bob * 4.f + step * 5.f;
+    pose.gripY = (pose.isLong ? 200.f * m + 200.f * k + 172.f * r : 160.f) + fabsf(bob) * 9.f + fabsf(step) * 6.f;
     // descanso: ponta para o chao (tilt negativo), aparecendo a coronha e a mao
-    pose.tilt = pose.isLong ? ((int)(-140.f * m + 210.f * r) & 1023) : 70;
-    const int inward = pose.isLong ? (int)(30.f * m + 145.f * r) : 60;
+    pose.tilt = pose.isLong ? ((int)(-140.f * m + 20.f * k + 210.f * r) & 1023) : 70;
+    const int inward = pose.isLong ? (int)(30.f * m + 25.f * k + 145.f * r) : 60;
     pose.turn = (alongZ ? 512 : 768) + inward; // cano para a frente
 
     // ponto do modelo que fica na mao: perto da coronha nos itens compridos
@@ -3597,7 +3598,7 @@ static bool firstPersonHandPose(sHandPose& pose)
     rotate(gx, gy, gz, grip);
     rotate(ax, 0.f, az, offset);
 
-    const float distance = pose.isLong ? size * (0.9f - 0.4f * k) : size * 216.f / 55.f;
+    const float distance = pose.isLong ? size * (0.9f - 0.5f * k) : size * 216.f / 55.f;
     const float handX = (pose.gripX - 160.f) * distance / 216.f;
     const float handY = (pose.gripY - 100.f) * distance / 216.f;
     pose.x = handX - grip[0];
@@ -3605,6 +3606,10 @@ static bool firstPersonHandPose(sHandPose& pose)
     pose.z = distance - grip[2];
     pose.supportX = 160.f + (handX + offset[0]) * 216.f / (distance + offset[2]);
     pose.supportY = 100.f + (handY + offset[1]) * 216.f / (distance + offset[2]);
+    // mirando: desce a arma e as maos juntas, sem mudar o angulo nem o lado (maior = mais baixo)
+    pose.drop = 40.f * k;
+    pose.gripY += pose.drop;
+    pose.supportY += pose.drop;
     return true;
 }
 
@@ -3645,7 +3650,7 @@ static void firstPersonDrawHandItem()
 
     SetAngleCamera(0, 0, 0);
     SetPosCamera(0, 0, 0);
-    SetProjection(160, 100, 0, 216, 216);
+    SetProjection(160, 100 + (int)pose.drop, 0, 216, 216);
 
     extern bool g_fpViewModel;
     g_fpViewModel = true;
@@ -3688,6 +3693,79 @@ static void firstPersonDrawArms()
     if (search > 1.f) search = 1.f;
     if (search < 0.f) search = 0.f;
 
+    // luta: qualquer acao do objeto 2 que nao seja procurar (64), fechar (128) ou empurrar (256)
+    static float guard = 0.f; // 0 = bracos escondidos, 1 = em guarda
+    static int strike = 0;       // 8 = direita (abre e vem de lado), 4 = esquerda (direto), 1 = chute
+    static int lastDir = 8;      // ultima seta apertada durante a luta
+    static int strikeAnim = -1;  // animacao de golpe do personagem em andamento
+    static float windUp = 0.f;   // 0..1 = puxando o golpe
+    static float reach = 0.f;    // 0..1 = golpe esticado
+    const bool actions = g_gameId == AITD1 && inHandTable[currentInventory] == 2
+        && vars[90] != 64 && vars[90] != 128 && vars[90] != 256;
+    const bool fighting = actions && Click;
+    if (fighting && JoyD)
+        lastDir = (JoyD & 8) ? 8 : (JoyD & 4) ? 4 : 1;
+
+    // o golpe segue a animacao do proprio personagem: mesma demora e mesmo momento do impacto
+    if (strikeAnim != -1 && player->ANIM != strikeAnim)
+        strikeAnim = -1;
+    if (actions && strikeAnim == -1 && player->animActionType != 0 && player->ANIM == player->animActionANIM)
+    {
+        strikeAnim = player->ANIM;
+        strike = lastDir;
+    }
+    if (strikeAnim != -1)
+    {
+        static float strikePhase = 0.f;
+        firstPersonAnimPhase(player, strikePhase);
+        const float t = strikePhase / 6.2831853f; // 0 = inicio, 1 = fim da animacao
+
+        float hitAt = 0.65f; // momento do impacto dentro da animacao
+        sAnimation* anim = HQR_Get(HQ_Anims, strikeAnim);
+        if (anim && player->animActionFRAME > 0 && player->animActionFRAME < anim->m_numFrames)
+        {
+            int total = 0, before = 0;
+            for (int i = 0; i < anim->m_numFrames; i++)
+            {
+                if (i == player->animActionFRAME)
+                    before = total;
+                total += anim->m_frames[i].m_timestamp;
+            }
+            if (total > 0)
+                hitAt = (float)before / total;
+        }
+        if (hitAt < 0.3f) hitAt = 0.3f;
+        if (hitAt > 0.85f) hitAt = 0.85f;
+
+        const float snap = hitAt - 0.12f; // o golpe dispara pouco antes do impacto
+        if (t < snap)
+        {
+            windUp = fminf(t / (snap * 0.6f), 1.f);
+            reach = 0.f;
+        }
+        else if (t < hitAt + 0.1f)
+        {
+            reach = fminf((t - snap) / 0.12f, 1.f);
+            windUp = 1.f - reach;
+        }
+        else
+        {
+            reach = fmaxf(1.f - (t - hitAt - 0.1f) / (0.9f - hitAt), 0.f);
+            windUp = 0.f;
+        }
+    }
+    else
+    {
+        windUp = fmaxf(windUp - 0.15f, 0.f);
+        reach = fmaxf(reach - 0.15f, 0.f);
+        if (windUp <= 0.f && reach <= 0.f)
+            strike = 0;
+    }
+
+    guard += fighting || strikeAnim != -1 ? 0.2f : -0.2f;
+    if (guard > 1.f) guard = 1.f;
+    if (guard < 0.f) guard = 0.f;
+
     show += running ? 0.25f : -0.2f;
     if (show > 1.f) show = 1.f;
     sHandPose pose;
@@ -3696,7 +3774,7 @@ static void firstPersonDrawArms()
     {
         show = 0.f;
         phase = 0.f;
-        if (!holding && push <= 0.f && search <= 0.f)
+        if (!holding && push <= 0.f && search <= 0.f && guard <= 0.f)
             return;
     }
     if (running)
@@ -3731,6 +3809,60 @@ static void firstPersonDrawArms()
     const float (*hand)[2] = emily ? emilyHand : carnbyHand;
     const float (*fingers)[2] = emily ? emilyFingers : carnbyFingers;
 
+    // luta: punhos em guarda, socos e chute
+    if (guard > 0.f)
+    {
+        static const float fist[6][2] = { { 214, 170 }, { 204, 154 }, { 208, 139 }, { 224, 134 }, { 238, 144 }, { 238, 160 } };
+        static const float knuckles[4][2] = { { 204, 154 }, { 208, 139 }, { 224, 134 }, { 221, 150 } };
+        // posicoes na tela 320x200 (lado direito; o esquerdo e espelhado): { mao x, mao y, cotovelo x, cotovelo y }
+        static const float rest[4]     = { 221.f, 150.f, 296.f, 248.f };
+        static const float swingOut[4] = { 305.f, 136.f, 352.f, 178.f }; // direita: abre o braco para o lado
+        static const float swingEnd[4] = { 128.f, 136.f, 268.f, 182.f }; // e varre na mesma altura ate passar do centro
+        static const float jabBack[4]  = { 250.f, 166.f, 318.f, 232.f }; // esquerda: recolhe
+        static const float jabEnd[4]   = { 188.f, 148.f, 262.f, 222.f }; // e estica reto para a frente
+        for (int side = 0; side < 2; side++)
+        {
+            const bool mirror = side == 1;
+            const bool active = strike == (mirror ? 4 : 8);
+            const float w = active ? windUp : 0.f;
+            const float e = active ? reach : 0.f;
+            const float* back = mirror ? jabBack : swingOut;
+            const float* end = mirror ? jabEnd : swingEnd;
+
+            float v[4];
+            for (int i = 0; i < 4; i++)
+                v[i] = rest[i] + (back[i] - rest[i]) * w + (end[i] - rest[i]) * e;
+            const float down = (1.f - guard) * 110.f + sinf(timer * 0.15f + side * 3.14159f) * 2.f;
+            const float hx = v[0], hy = v[1] + down, ex = v[2], ey = v[3] + down;
+
+            // braco: faixa do cotovelo ate o punho, em qualquer direcao
+            float ux = hx - ex, uy = hy - ey;
+            const float len = sqrtf(ux * ux + uy * uy);
+            ux /= len;
+            uy /= len;
+            const float wx = hx - ux * 14.f, wy = hy - uy * 14.f;
+            const float a[4][2] = { { ex - uy * 30.f, ey + ux * 30.f }, { wx - uy * 13.f, wy + ux * 13.f },
+                                    { wx + uy * 13.f, wy - ux * 13.f }, { ex + uy * 30.f, ey - ux * 30.f } };
+            firstPersonScreenPoly(a, 4, 0.f, 0.f, 62.f, mirror, sleeve);
+            // o punho foi desenhado em torno de (221, 150)
+            firstPersonScreenPoly(fist, 6, hx - 221.f, hy - 150.f, 58.f, mirror, skin);
+            firstPersonScreenPoly(knuckles, 4, hx - 221.f, hy - 150.f, 56.f, mirror, skinShade);
+        }
+        if (strike == 1) // chute: levanta a perna devagar e solta
+        {
+            static const float leg[4][2] = { { 168, 205 }, { 150, 140 }, { 180, 136 }, { 232, 205 } };
+            static const float shoe[6][2] = { { 148, 140 }, { 140, 118 }, { 150, 104 }, { 172, 102 }, { 184, 116 }, { 182, 136 } };
+            static const float sole[4][2] = { { 146, 130 }, { 144, 116 }, { 154, 108 }, { 160, 128 } };
+            const float dy = (1.f - (0.4f * windUp + reach * (1.f - 0.4f * windUp))) * 105.f;
+            const int legColor = emily ? firstPersonColor(149, 96, 70) : firstPersonColor(66, 96, 96);
+            const int shoeColor = emily ? firstPersonColor(62, 25, 14) : firstPersonColor(45, 45, 39);
+            firstPersonScreenPoly(leg, 4, 0.f, dy, 65.f, false, legColor);
+            firstPersonScreenPoly(shoe, 6, 0.f, dy, 64.f, false, shoeColor);
+            firstPersonScreenPoly(sole, 4, 0.f, dy, 63.f, false, firstPersonShade(shoeColor, 0.7f));
+        }
+        return;
+    }
+
     // procurando: maos para a frente, palmas para baixo, mexendo alternadas
     if (search > 0.f)
     {
@@ -3757,7 +3889,8 @@ static void firstPersonDrawArms()
         static const float pushPalm[4][2] = { { 212, 150 }, { 207, 128 }, { 238, 123 }, { 240, 146 } };
         static const float pushFingers[4][2] = { { 207, 128 }, { 209, 108 }, { 235, 104 }, { 238, 123 } };
         static const float pushThumb[4][2] = { { 212, 150 }, { 194, 138 }, { 198, 130 }, { 210, 136 } };
-        const float dy = (1.f - push) * 110.f; // sobem de baixo da tela
+        // sobem de baixo da tela e balancam devagar (0.05 = velocidade, 5 = altura)
+        const float dy = (1.f - push) * 110.f + sinf(timer * 0.05f) * 5.f;
         for (int side = 0; side < 2; side++)
         {
             const bool mirror = side == 1;
