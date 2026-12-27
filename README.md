@@ -18,6 +18,46 @@ Currently, development is focused on the Attic environment.
 
 This is an ongoing experimental project. Features, mechanics and environments are subject to change.
 
+## 🗺️ Development Roadmap
+
+The roadmap is organized by game areas and core systems, following the original game's resource structure.
+
+### 🏚️ Game Areas
+
+| Area | Original Resources | Status |
+|:---|:---|:---:|
+| The Attic (Loft) | CAMERA00.PAK | 🟢 In Progress |
+| Second Floor | CAMERA01.PAK | ⚪ Planned |
+| First Floor | CAMERA02.PAK | ⚪ Planned |
+| Ground Floor | CAMERA03.PAK | ⚪ Planned |
+| Cellar | CAMERA04.PAK | ⚪ Planned |
+| Underground Areas | CAMERA05.PAK | ⚪ Planned |
+| Pregzt's Tomb | CAMERA06.PAK | ⚪ Planned |
+| Exterior & Surroundings | CAMERA07.PAK | ⚪ Planned |
+
+### ⚙️ Core Systems
+
+| System | Original Resources | Status |
+|:---|:---|:---:|
+| First-Person Camera & Controls | CAMERA00–07 | 🟡 In Development |
+| 3D Models & Objects | LISTBODY / LISTBOD2 | ⚪ Planned |
+| Character & Object Animations | LISTANIM / LISTANI2 | ⚪ Planned |
+| Interactive Objects | LISTLIFE | ⚪ Planned |
+| Audio & Sound Effects | LISTSAMP | ⚪ Planned |
+| Music System | LISTMUS | ⚪ Planned |
+| Room & Environment Data | ETAGE00–07 | ⚪ Planned |
+| Text & Localization | Language PAKs | ⚪ Planned |
+| Visual Resources & UI | ITD_RESS | ⚪ Planned |
+
+**Status Legend**
+
+- 🟢 In Progress
+- 🟡 In Development
+- ⚪ Planned
+- 🔵 Completed
+
+*The roadmap represents development intentions and may change as the project evolves.*
+
 ## Original Project & Credits
 
 This project is based on [FITD](https://github.com/yaz0r/FITD), originally developed by **yaz0r**.
