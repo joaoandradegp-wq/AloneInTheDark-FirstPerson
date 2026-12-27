@@ -10,10 +10,8 @@ Built upon the [FITD project](https://github.com/yaz0r/FITD), this independent p
 
 The goal is to explore the original environments and atmosphere through a first-person perspective while preserving the essence of the classic survival horror experience.
 
-<img width="400" alt="Captura_de_tela_2026-12-26_123240" src="https://github.com/user-attachments/assets/eeef4e48-5298-4e2e-991e-c516aa81b321" />
-<img width="400" alt="Captura_de_tela_2026-12-26_143919" src="https://github.com/user-attachments/assets/6c92d8bf-f584-4d34-b2ce-0e5f684576c6" />
-
-
+<img width="400" src="https://github.com/user-attachments/assets/eeef4e48-5298-4e2e-991e-c516aa81b321" />
+<img width="400" src="https://github.com/user-attachments/assets/6c92d8bf-f584-4d34-b2ce-0e5f684576c6" />
 
 ## 📸 Screenshots
 
