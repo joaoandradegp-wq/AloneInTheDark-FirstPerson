@@ -10,6 +10,28 @@ Built upon the [FITD project](https://github.com/yaz0r/FITD), this independent p
 
 The goal is to explore the original environments and atmosphere through a first-person perspective while preserving the essence of the classic survival horror experience.
 
+## 📸 Screenshots
+
+### First-Person View
+
+<p align="center">
+  <img src="docs/images/first-person-attic.png" alt="The Attic seen in first person, with a weapon in hand" width="800">
+  <br>
+  <em>The Attic in first person (work in progress)</em>
+</p>
+
+### Classic View, for Reference
+
+| The Attic | Aiming the rifle |
+|:---:|:---:|
+| <img src="docs/images/classic-view-attic.png" alt="Fixed-camera view of the Attic" width="400"> | <img src="docs/images/classic-view-aiming.png" alt="Edward Carnby aiming a rifle" width="400"> |
+
+### Characters
+
+| Edward Carnby | Emily Hartwood |
+|:---:|:---:|
+| <img src="docs/images/edward-carnby.png" alt="Edward Carnby" height="360"> | <img src="docs/images/emily-hartwood.png" alt="Emily Hartwood" height="360"> |
+
 ## Development Status
 
 **Early Development**
