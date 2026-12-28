@@ -61,12 +61,30 @@
 	void osystem_drawLine(int X1,int X2,int Y1,int Y2,unsigned char color, unsigned char* palette);
 	void osystem_playSampleFromName(char* sampleName);
 	void osystem_playSample(char* samplePtr,int size);
+	void osystem_playLoopingSample(char* samplePtr, int size);
+	void osystem_stopLoopingSamples();
+	void osystem_stopSample();
+	bool osystem_isLoopingSamplePlaying();
+	void osystem_markChainSample();
+	bool osystem_isChainSamplePlaying();
+	bool osystem_isTrackPlaying();
+	void osystem_stopTrack();
+	void osystem_fadeTrack();
+	void osystem_setSoundOn(bool on);
+	void osystem_setMusicOn(bool on);
+	bool osystem_isSoundOn();
+	bool osystem_isMusicOn();
+	void osystem_setAdlibOn(bool on);
 	//    void getMouseStatus(mouseStatusStruct * mouseData);
 
 	void osystem_createMask(const std::array<u8, 320 * 200>& mask, int roomId, int maskId, int maskX1, int maskY1, int maskX2, int maskY2);
 	void osystem_drawMask(int roomId, int maskId);
 
 	void osystem_startFrame();
+	void osystem_menuSnapshotBegin();
+	void osystem_menuSceneBegin(int x1, int y1, int x2, int y2);
+	void osystem_menuSceneEnd();
+	void osystem_menuOverlayText();
 	void osystem_stopFrame();
 
 	// clip

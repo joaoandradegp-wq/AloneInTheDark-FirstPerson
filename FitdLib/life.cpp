@@ -1751,72 +1751,65 @@ void processLife(int lifeNum, bool callFoundLife)
                 //setSampleFreq(0);
                 break;
             }
-            case LM_REP_SAMPLE: // sample TODO!
+            case LM_REP_SAMPLE:
             {
                 appendFormated("LM_REP_SAMPLE ");
+                int repSample;
                 if ((g_gameId == AITD1) || (g_gameId == TIMEGATE))
                 {
-                    evalVar();
-                    currentLifePtr += 2;
+                    repSample = evalVar();
                 }
                 else
                 {
-                    currentLifePtr += 4;
+                    repSample = *(s16*)currentLifePtr;
+                    currentLifePtr += 2;
                 }
-                //printf("LM_REP_SAMPLE\n");
+                currentLifePtr += 2; // frequencia (ignorada)
+
+                playSoundLooping(repSample);
                 break;
             }
-            case LM_STOP_SAMPLE: // todo
+            case LM_STOP_SAMPLE:
             {
                 appendFormated("LM_STOP_SAMPLE ");
-                //printf("LM_STOP_SAMPLE\n");
 
                 if (g_gameId == TIMEGATE)
                 {
                     readNextArgument();
                 }
 
+                stopAllSamples();
                 break;
             }
-            case LM_SAMPLE_THEN: //todo
+            case LM_SAMPLE_THEN:
             {
                 appendFormated("LM_SAMPLE_THEN ");
-                if (g_gameId == AITD1)
+                int first;
+                int second;
+
+                if (g_gameId == AITD1 || g_gameId == JACK)
                 {
-                    playSound(evalVar());
-                    nextSample = evalVar();
+                    first = evalVar();
+                    second = evalVar();
                 }
                 else
                 {
-                    int newSample;
+                    first = *(s16*)currentLifePtr;
+                    currentLifePtr += 2;
 
-                    if (g_gameId == JACK)
-                    {
-                        newSample = evalVar();
-                        nextSample = evalVar();
-                    }
-                    else
-                    {
-                        newSample = *(s16*)currentLifePtr;
-                        currentLifePtr += 2;
-
-                        nextSample = *(s16*)currentLifePtr;
-                        currentLifePtr += 2;
-                    }
-
-                    playSound(newSample);
+                    second = *(s16*)currentLifePtr;
+                    currentLifePtr += 2;
                 }
-                printf("LM_SAMPLE_THEN\n");
-                // setSampleFreq(0);
+
+                playSoundThen(first, second);
                 break;
             }
-            case LM_SAMPLE_THEN_REPEAT: //todo
+            case LM_SAMPLE_THEN_REPEAT:
             {
                 appendFormated("LM_SAMPLE_THEN_REPEAT ");
-                playSound(evalVar());
-                nextSample = evalVar() | 0x4000;
-                // setSampleFreq(0);
-                //printf("LM_SAMPLE_THEN_REPEAT\n");
+                int first = evalVar();
+                int second = evalVar();
+                playSoundThen(first, second | 0x4000);
                 break;
             }
             ////////////////////////////////////////////////////////////////////////
@@ -1854,7 +1847,7 @@ void processLife(int lifeNum, bool callFoundLife)
 
                 if (currentMusic != -1)
                 {
-                    fadeMusic(0, 0, 0x8000);    // fade out music
+                    fadeOutMusic();          // fade out music
                     startChrono(&musicChrono); // fade out music timer
                     currentMusic = -2;         // waiting next music
                     nextMusic = lifeTempVar1;    // next music to play
@@ -2438,7 +2431,7 @@ void processLife(int lifeNum, bool callFoundLife)
             case LM_GAME_OVER:
             {
                 appendFormated("LM_GAME_OVER ");
-                fadeMusic(0, 0, 0x8000);    // fade out music
+                fadeOutMusic();          // fade out music
                 startChrono(&musicChrono);
 
                 while (evalChrono(&musicChrono) < 120)

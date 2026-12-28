@@ -12,4 +12,6 @@ extern bool g_gameUseCDA;
 void callMusicUpdate(void);
 void destroyMusicDriver(void);
 int fadeMusic(int param1, int param2, int param3);
+void fadeOutMusic();
+bool isMusicOver();
 #endif

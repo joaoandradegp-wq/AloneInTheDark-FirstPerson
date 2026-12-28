@@ -679,6 +679,10 @@ void gameScreenToViewport(float* X, float* Y)
     (*Y) = g_screenHeight - (*Y);
 }
 
+// canto da area de desenho: diferente de zero so na "foto" do menu ESC
+static float s_viewOffsetX = 0;
+static float s_viewOffsetY = 0;
+
 void osystem_setClip(float left, float top, float right, float bottom)
 {
     float x1 = left - 1;
@@ -701,12 +705,12 @@ void osystem_setClip(float left, float top, float right, float bottom)
     currentScissor[0] = std::max<float>(currentScissor[0], 0);
     currentScissor[1] = std::max<float>(currentScissor[1], 0);
 
-    bgfx::setScissor(currentScissor[0], currentScissor[1], currentScissor[2], currentScissor[3]);
+    bgfx::setScissor(currentScissor[0] + s_viewOffsetX, currentScissor[1] + s_viewOffsetY, currentScissor[2], currentScissor[3]);
 }
 
 void osystem_clearClip()
 {
-    bgfx::setScissor(0, 0, gameResolution[0], gameResolution[1]);
+    bgfx::setScissor(s_viewOffsetX, s_viewOffsetY, gameResolution[0], gameResolution[1]);
 }
 
 void osystem_stopFrame()
@@ -1378,4 +1382,77 @@ void osystem_drawMask(int roomId, int maskId)
     bgfx::setTexture(1, paletteTextureUniform, g_paletteTexture);
     bgfx::setTexture(0, maskTextureUniform, maskTextures[roomId][maskId].maskTexture);
     bgfx::submit(gameViewId, getMaskBackgroundShader());
+}
+
+// ---------------- "Foto" do jogo no quadro do menu ESC ----------------
+// A cena e desenhada pela placa de video, entao o menu a redesenha (parada)
+// numa area menor da tela, e depois o texto do menu por cima dela.
+static const bgfx::ViewId MENU_SCENE_VIEW = 3;
+static const bgfx::ViewId MENU_TEXT_VIEW = 4;
+
+static bgfx::TextureHandle s_snapshotBackground = BGFX_INVALID_HANDLE;
+static bgfx::TextureHandle s_menuBackground = BGFX_INVALID_HANDLE;
+static unsigned int s_savedViewId = 0;
+static ImVec2 s_savedResolution;
+
+// chamado ao abrir o menu, antes de o menu ocupar a textura de fundo
+void osystem_menuSnapshotBegin()
+{
+    if (!bgfx::isValid(s_snapshotBackground))
+        s_snapshotBackground = bgfx::createTexture2D(320, 200, false, 1, bgfx::TextureFormat::R8U);
+    bgfx::updateTexture2D(s_snapshotBackground, 0, 0, 0, 0, 320, 200, bgfx::copy(physicalScreen, 320 * 200));
+}
+
+// area em coordenadas da tela do jogo (320x200)
+void osystem_menuSceneBegin(int x1, int y1, int x2, int y2)
+{
+    osystem_flushPendingPrimitives();
+
+    s_savedViewId = gameViewId;
+    s_savedResolution = gameResolution;
+
+    s_viewOffsetX = x1 * outputResolution[0] / 320.f;
+    s_viewOffsetY = y1 * outputResolution[1] / 200.f;
+    gameResolution.x = (x2 - x1) * outputResolution[0] / 320.f;
+    gameResolution.y = (y2 - y1) * outputResolution[1] / 200.f;
+    gameViewId = MENU_SCENE_VIEW;
+
+    bgfx::setViewFrameBuffer(gameViewId, BGFX_INVALID_HANDLE);
+    bgfx::setViewRect(gameViewId, (uint16_t)s_viewOffsetX, (uint16_t)s_viewOffsetY, (uint16_t)gameResolution.x, (uint16_t)gameResolution.y);
+    bgfx::setViewClear(gameViewId, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 255);
+    bgfx::setViewMode(gameViewId, bgfx::ViewMode::Sequential);
+    bgfx::touch(gameViewId);
+    osystem_clearClip();
+
+    // ate o fim da cena, o "fundo" e o da foto (tambem usado pelas mascaras)
+    s_menuBackground = g_backgroundTexture;
+    g_backgroundTexture = s_snapshotBackground;
+    osystem_drawBackground(); // nao desenha nada em primeira pessoa
+}
+
+void osystem_menuSceneEnd()
+{
+    osystem_flushPendingPrimitives();
+
+    s_viewOffsetX = 0;
+    s_viewOffsetY = 0;
+    gameViewId = s_savedViewId;
+    gameResolution = s_savedResolution;
+    g_backgroundTexture = s_menuBackground;
+    osystem_clearClip();
+}
+
+// redesenha o que estiver em uiLayer (o texto do menu) por cima da foto
+void osystem_menuOverlayText()
+{
+    s_savedViewId = gameViewId;
+    gameViewId = MENU_TEXT_VIEW;
+
+    bgfx::setViewFrameBuffer(gameViewId, BGFX_INVALID_HANDLE);
+    bgfx::setViewRect(gameViewId, 0, 0, (uint16_t)outputResolution[0], (uint16_t)outputResolution[1]);
+    bgfx::setViewClear(gameViewId, BGFX_CLEAR_NONE);
+    bgfx::setViewMode(gameViewId, bgfx::ViewMode::Sequential);
+    osystem_drawUILayer();
+
+    gameViewId = s_savedViewId;
 }

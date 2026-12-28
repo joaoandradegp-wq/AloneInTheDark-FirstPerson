@@ -246,6 +246,8 @@ int loadSave(int saveNumber)
     ChangeSalle(currentRoom);
     var_16 = currentMusic;
     currentMusic = -1;
+    nextMusic = -1;
+    stopAllSamples();
     playMusic(var_16);
 
     fseek(fHandle,12,SEEK_SET);

@@ -10,6 +10,8 @@ void LoadEtage(int floorNumber)
     int expectedNumberOfRoom;
     int expectedNumberOfCamera;
 
+    osystem_stopLoopingSamples(); // sons ambiente nao passam de um andar a outro
+
     if(g_currentFloorCameraRawData)
     {
         free(g_currentFloorCameraRawData);

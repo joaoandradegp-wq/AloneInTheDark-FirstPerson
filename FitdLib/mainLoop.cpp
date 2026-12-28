@@ -18,13 +18,14 @@ void updatePendingEvents(void)
             if(evalChrono(&musicChrono)>180)
             {
                 playMusic(nextMusic);
+                nextMusic = -1;
             }
         }
         else
         {
-			/*
-            if(fadeMusic(0,0,0x10)==-1)
+            if(isMusicOver())
             {
+                // a musica acabou: tocar a que os scripts deixaram na fila
                 currentMusic = -1;
 
                 if(nextMusic != -1)
@@ -33,7 +34,6 @@ void updatePendingEvents(void)
                     nextMusic = -1;
                 }
             }
-			*/
         }
     }
 }
@@ -274,8 +274,12 @@ void PlayWorld(int allowSystemMenu, int deltaTime)
 
         AllRedraw(flagRedraw);
 
+        updateSamples();
+
         updatePendingEvents();
     }
+
+    stopAllSamples(); // saiu do jogo (game over, abandonar)
 
     //  mainLoopVar1 = 0;
     //  shakingState = 0;

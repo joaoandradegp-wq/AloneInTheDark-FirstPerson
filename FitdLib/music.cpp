@@ -1,4 +1,5 @@
 #include "common.h"
+#include <mutex>
 
 bool g_gameUseCDA = false;
 
@@ -796,10 +797,11 @@ void executeMusicCommand(channelTable2Element* entry)
     }
     else
     {
-        if(entry->var1A != entry->var1D)
-        {
-            assert(0);
-        }
+        // esmaecer: aproxima o volume do alvo um passo por tick (~2 s)
+        if(entry->var1D > entry->var1A)
+            entry->var1D--;
+        else if(entry->var1D < entry->var1A)
+            entry->var1D++;
 
         entry->varE--; // voice delay
 
@@ -1231,6 +1233,7 @@ void loadMusic(int param, char* musicPtr)
 }
 
 int fadeParam[3];
+static bool s_musicFromTrack = false; // musica vinda de um NN.wav
 
 int fadeMusic(int param1, int param2, int param3)
 {
@@ -1239,6 +1242,13 @@ int fadeMusic(int param1, int param2, int param3)
     fadeParam[2] = param3;
 
     return callMusicDrv(5,&fadeParam);
+}
+
+static void silenceAdlib()
+{
+    extern std::mutex gMusicMutex;
+    std::lock_guard<std::mutex> lock(gMusicMutex);
+    fadeMusic(0,0,0x40); // para todos os canais
 }
 
 void playMusic(int musicNumber)
@@ -1255,8 +1265,21 @@ void playMusic(int musicNumber)
 		trackNumber = AITD2MusicToTrackMapping[musicNumber];
 	}
 	
+	s_musicFromTrack = false;
 	if(osystem_playTrack(trackNumber))
+	{
+		s_musicFromTrack = true;
+		silenceAdlib();
 		return;
+	}
+
+	// AITD1 em CD: o numero pedido e uma faixa do CD e nao uma posicao do
+	// LISTMUS (que tocaria a musica errada). Sem a faixa, silencio, como no jogo
+	if(g_gameId == AITD1)
+	{
+		silenceAdlib();
+		return;
+	}
 
     //  if(musicEnabled)
     {
@@ -1268,6 +1291,9 @@ void playMusic(int musicNumber)
 
             if(musicNumber>=0)
             {
+                extern std::mutex gMusicMutex;
+                std::unique_lock<std::mutex> lock(gMusicMutex);
+
                 fadeMusic(0,0,0x40);
 
                 musicPtr = HQR_Get(listMus,musicNumber);
@@ -1278,12 +1304,33 @@ void playMusic(int musicNumber)
 
 					fadeMusic(musicVolume,0,0x80);
 #ifndef TARGET_OS_IPHONE
+					lock.unlock(); // solta antes de falar com o SoLoud
 					osystem_playAdlib();
 #endif
 				}
             }
         }
     }
+}
+
+bool isMusicOver()
+{
+    if(s_musicFromTrack)
+        return !osystem_isTrackPlaying();
+    if(g_gameId == AITD1)
+        return true; // faixa ausente: nada tocando
+
+    extern std::mutex gMusicMutex;
+    std::lock_guard<std::mutex> lock(gMusicMutex);
+    return fadeMusic(0,0,0x10) == -1; // -1: nenhum canal ainda tocando
+}
+
+void fadeOutMusic()
+{
+    extern std::mutex gMusicMutex;
+    osystem_fadeTrack();   // faixa do CD (antes do lock: o SoLoud tem o proprio)
+    std::lock_guard<std::mutex> lock(gMusicMutex);
+    fadeMusic(0,0,0x8000); // AdLib: volume alvo zero
 }
 
 int updateLoop = 0;

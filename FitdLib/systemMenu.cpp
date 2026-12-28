@@ -19,6 +19,46 @@ void AffOption(int n, int num, int selected)
     }
 }
 
+// so o texto do menu, para ser desenhado por cima da foto do jogo
+static unsigned char s_menuText[320 * 200];
+
+// area de dentro do quadro pequeno
+#define PHOTO_X1 28
+#define PHOTO_Y1 28
+#define PHOTO_X2 132
+#define PHOTO_Y2 94
+
+extern bool g_menuSceneRender;
+extern bool g_firstPerson;
+extern bool g_firstPersonHideBackground;
+
+// redesenha a cena parada (main.cpp: AllRedraw) dentro do quadro
+static void drawGamePhoto(unsigned int frozenTimer)
+{
+    unsigned int realTimer = timer;
+    timer = frozenTimer; // sem isso os bracos continuariam balancando
+
+    // o redesenho pode mexer na imagem do menu: guarda e repoe depois
+    static unsigned char menuScreen[320 * 200];
+    memcpy(menuScreen, logicalScreen, sizeof(menuScreen));
+
+    g_menuSceneRender = true;
+    g_firstPersonHideBackground = g_firstPerson;
+    osystem_menuSceneBegin(PHOTO_X1, PHOTO_Y1, PHOTO_X2, PHOTO_Y2);
+    AllRedraw(0);
+    osystem_menuSceneEnd();
+    g_firstPersonHideBackground = false; // nos menus o mouse fica solto
+    g_menuSceneRender = false;
+
+    memcpy(logicalScreen, menuScreen, sizeof(menuScreen));
+    osystem_CopyBlockPhys((unsigned char*)logicalScreen, 0, 0, 320, 200);
+
+    timer = realTimer;
+
+    memcpy(uiLayer.data(), s_menuText, sizeof(s_menuText));
+    osystem_menuOverlayText();
+}
+
 void AffOptionList(int selectedStringNumber)
 {
     AffBigCadre(160,100,320,200);
@@ -39,13 +79,22 @@ void AffOptionList(int selectedStringNumber)
 
     SetClip(WindowX1,WindowY1,WindowX2,WindowY2);
 
+    static unsigned char beforeText[320 * 200];
+    memcpy(beforeText, logicalScreen, sizeof(beforeText));
+
     AffOption(0,48,selectedStringNumber);
     AffOption(1,45,selectedStringNumber);
     AffOption(2,46,selectedStringNumber);
-    AffOption(3,41+musicEnabled,selectedStringNumber);
-    AffOption(4,43/*+soundToggle*/,selectedStringNumber);
-    AffOption(5,49/*+detailToggle*/,selectedStringNumber);
+    AffOption(3,osystem_isMusicOn() ? 42 : 41,selectedStringNumber); // musica
+    AffOption(4,osystem_isSoundOn() ? 44 : 43,selectedStringNumber); // efeitos
+    AffOption(5,50,selectedStringNumber); // nivel de detalhe: sempre alto
     AffOption(6,47,selectedStringNumber);
+
+    for (int i = 0; i < 320 * 200; i++)
+    {
+        unsigned char pixel = ((unsigned char*)logicalScreen)[i];
+        s_menuText[i] = pixel != beforeText[i] ? pixel : 0;
+    }
 
     menuWaitVSync();
 }
@@ -55,6 +104,9 @@ void processSystemMenu(void)
     //int entry = -1;
     int exitMenu = 0;
     int currentSelectedEntry;
+
+    const unsigned int frozenTimer = timer;
+    osystem_menuSnapshotBegin(); // guarda o fundo antes de o menu ser desenhado
 
     SaveTimerAnim();
     //pauseShaking();
@@ -76,6 +128,7 @@ void processSystemMenu(void)
 		process_events();
 		flushScreen();
 		osystem_drawBackground();
+		drawGamePhoto(frozenTimer);
 
         if(lightOff)
         {
@@ -98,7 +151,8 @@ void processSystemMenu(void)
                         exitMenu = 1;
                         break;
                     case 1: // save
-                        makeSave(45);
+                        if(makeSave(45))
+                            exitMenu = 1; // fecha o menu para confirmar que salvou
                         break;
                     case 2: // load
                         if(restoreSave(46,1))
@@ -109,7 +163,18 @@ void processSystemMenu(void)
                             return;
                         }
                         break;
-
+                    case 3: // musica ligada/desligada
+                        osystem_setMusicOn(!osystem_isMusicOn());
+                        AntiRebond = 1;
+                        break;
+                    case 4: // efeitos sonoros ligados/desligados
+                        osystem_setSoundOn(!osystem_isSoundOn());
+                        AntiRebond = 1;
+                        break;
+                    case 6: // abandonar
+                        cleanupAndExit();
+                        exit(0);
+                        break;
                     }
                 }
                 else
@@ -140,7 +205,7 @@ void processSystemMenu(void)
             }
             else
             {
-                if(!localKey && !localJoyD)
+                if(!localKey && !localJoyD && !localClick)
                 {
                     AntiRebond = 0;
                 }

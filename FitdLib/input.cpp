@@ -9,6 +9,8 @@ extern float fov;
 
 extern bool debuggerVar_debugMenuDisplayed;
 
+int firstPersonFirearm(); // main.cpp: 0 = sem arma de fogo na mao
+
 void handleKeyDown(SDL_Event& event)
 {
     extern bool g_firstPerson;
@@ -63,6 +65,8 @@ void readKeyboard(void)
 
     const bool keyboardEscape = SDL_GetKeyboardState(NULL)[SDL_SCANCODE_ESCAPE];
 
+    bool mouseFire = false; // botao esquerdo com arma de fogo na mao
+
     // giro com o mouse na 1a pessoa
     {
         extern SDL_Window* gWindowBGFX;
@@ -85,9 +89,15 @@ void readKeyboard(void)
             g_mouseDX += dx;
             g_mouseDY += dy;
 
-            // botao esquerdo = barra de espaco (acao escolhida no inventario)
+            // botao esquerdo = barra de espaco (acao escolhida no inventario);
+            // com arma de fogo na mao ele so atira, e quem aponta e a barra de espaco
             if (buttons & SDL_BUTTON_LMASK)
-                Click = 1;
+            {
+                if (firstPersonFirearm())
+                    mouseFire = true;
+                else
+                    Click = 1;
+            }
         }
     }
 
@@ -195,6 +205,12 @@ void readKeyboard(void)
             }
         }
     }
+
+    // atirar = "para frente" com a arma apontada; sem apontar, o botao nao faz nada
+    // (as setas dos lados sao ignoradas nesse momento, senao o jogo nao dispara)
+    if (mouseFire && Click)
+        JoyD = 1;
+
 #ifdef FITD_DEBUGGER
     if (debuggerVar_topCamera)
     {

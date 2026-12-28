@@ -180,5 +180,81 @@ void playSound(int num)
     osystem_playSample(ptr, size);
 }
 
+// Sons em loop (LM_REP_SAMPLE) e encadeados (LM_SAMPLE_THEN)
+static bool s_loopRequested = false; // algum script pediu o loop nesta volta?
+static int s_loopRequestPasses = 0;  // em quantas voltas seguidas
+static int s_loopSample = -1;
+
+static void startLoop(int num)
+{
+    if (num == -1)
+        return;
+
+    if (num == s_loopSample && osystem_isLoopingSamplePlaying())
+        return; // ja esta tocando: nao reiniciar
+
+    const char* sampleFileName = (g_gameId == TIMEGATE) ? "SAMPLES" : "LISTSAMP";
+    int size = getPakSize(sampleFileName, num);
+    char* ptr = size ? HQR_Get(listSamp, num) : NULL;
+    if (!ptr)
+        return;
+
+    osystem_playLoopingSample(ptr, size);
+    s_loopSample = num;
+}
+
+void playSoundLooping(int num)
+{
+    s_loopRequested = true;
+    startLoop(num);
+}
+
+// Toca "num" e, quando ele acabar, "next" (0x4000 em next = repetir em loop)
+void playSoundThen(int num, int next)
+{
+    osystem_stopLoopingSamples(); // o original so tinha um canal
+    playSound(num);
+    osystem_markChainSample();
+    nextSample = next;
+}
+
+// Chamado uma vez por volta do jogo, depois dos scripts
+void updateSamples()
+{
+    // Um loop que o script pedia a cada volta para quando o script deixa de
+    // pedir. Um loop pedido uma vez so continua ate outro comando parar.
+    if (s_loopRequested)
+    {
+        s_loopRequestPasses++;
+    }
+    else
+    {
+        if (s_loopRequestPasses >= 2)
+            osystem_stopLoopingSamples();
+        s_loopRequestPasses = 0;
+    }
+    s_loopRequested = false;
+
+    if (nextSample != -1 && !osystem_isChainSamplePlaying())
+    {
+        int num = nextSample & 0x3FFF;
+        bool repeat = (nextSample & 0x4000) != 0;
+        nextSample = -1;
+
+        if (repeat)
+            startLoop(num);
+        else
+            playSound(num);
+    }
+}
+
+void stopAllSamples()
+{
+    osystem_stopSample();
+    nextSample = -1;
+    s_loopRequested = false;
+    s_loopRequestPasses = 0;
+}
+
 ////////////////////////
 

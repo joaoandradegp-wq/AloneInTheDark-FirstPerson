@@ -39,9 +39,51 @@ The goal is to explore the original environments and atmosphere through a first-
 
 **Early Development**
 
-Currently, development is focused on the Attic environment.
+The character's first-person actions, sound, CD music and the in-game menu are in place. Development is now focused on the environments, starting with the Attic.
 
 This is an ongoing experimental project. Features, mechanics and environments are subject to change.
+
+## ✨ What Has Been Done
+
+### First-Person Gameplay
+
+- First-person camera with mouse look, and visible arms and legs for both Edward Carnby and Emily Hartwood
+- Running, searching/opening and pushing, each with its own hand poses
+- Fighting based on the original animations: punches and kick, with different moves for each character
+- Held items shown in the character's hands
+- Red crosshair while aiming the rifle or the revolver *(new, not in the original game)*
+- Muzzle flash and smoke when a shot is fired *(new, not in the original game)*
+
+### Fixes and Additions to the FITD Base
+
+- Sound effects play at the correct speed and pitch on 48 kHz audio devices
+- Looping and chained sound effects
+- CD music, read from the original disc in the drive or from a `.cue`/`.bin` image
+- In-game menu (ESC): the picture frame shows the paused game, and the music, sound effects and quit options work
+
+## 🎮 Controls
+
+| Key | Action |
+|:---|:---|
+| F1 | Toggle first-person view |
+| F2 | Turn the camera 180° |
+| F4 | Release / capture the mouse |
+| Mouse | Look around and turn |
+| Space or left mouse button | Action (fight, search, push) |
+| W A S D or arrow keys | Move |
+| Space with a firearm in hand | Aim |
+| Left mouse button (or W / up arrow) while aiming | Fire |
+| ESC | In-game menu |
+
+## 💿 Game Files and Music
+
+The original game files are required and are **not** included in this repository.
+
+Sound effects come from the installed game (`LISTSAMP.PAK`). The music is on the audio tracks of the original CD, and the game looks for it in:
+
+- the original CD in the computer's drive, or
+- a `.cue` + `.bin` image of the CD, in the same folder as the `.PAK` files, or
+- extracted tracks named `Track02.wav`, `Track03.wav` and so on, in that folder or in a `MUSIC` folder inside it
 
 ## 🗺️ Development Roadmap
 
@@ -65,11 +107,15 @@ The roadmap is organized by game areas and core systems, following the original 
 | System | Original Resources | Status |
 |:---|:---|:---:|
 | First-Person Camera & Controls | CAMERA00–07 | 🟡 In Development |
-| 3D Models & Objects | LISTBODY / LISTBOD2 | ⚪ Planned |
+| Character Actions (run, fight, push, search) | LISTANIM / LISTANI2 | 🔵 Completed |
+| Firearms (crosshair, muzzle flash) | LISTLIFE / LISTBODY | 🟡 In Development |
+| 3D Models & Held Items | LISTBODY / LISTBOD2 | 🟡 In Development |
 | Character & Object Animations | LISTANIM / LISTANI2 | ⚪ Planned |
 | Interactive Objects | LISTLIFE | ⚪ Planned |
-| Audio & Sound Effects | LISTSAMP | ⚪ Planned |
-| Music System | LISTMUS | ⚪ Planned |
+| Audio & Sound Effects | LISTSAMP | 🔵 Completed |
+| Music System | CD audio tracks | 🔵 Completed |
+| In-Game Menu (ESC) | ITD_RESS / Language PAKs | 🔵 Completed |
+| Save / Load List | – | ⚪ Planned |
 | Room & Environment Data | ETAGE00–07 | ⚪ Planned |
 | Text & Localization | Language PAKs | ⚪ Planned |
 | Visual Resources & UI | ITD_RESS | ⚪ Planned |
@@ -87,7 +133,9 @@ The roadmap is organized by game areas and core systems, following the original 
 
 This project is based on [FITD](https://github.com/yaz0r/FITD), originally developed by **yaz0r**.
 
-The original project is licensed under the GNU General Public License v2.0 (GPL-2.0).
+The audio work also relied on [Alone in the Dark Classic Reborn](https://github.com/nayo186/AloneInTheDarkClassicReborn), another FITD-based project, by **nayo186**. It was the reference for the 48 kHz audio fix, the looping sound rules and the CD track handling.
+
+Both projects are licensed under the GNU General Public License v2.0 (GPL-2.0). This project is a modified version of FITD, changed since December 2026, and is distributed under the same license.
 
 All original copyright notices and applicable license terms are preserved.
 

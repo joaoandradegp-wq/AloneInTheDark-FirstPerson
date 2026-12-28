@@ -3052,6 +3052,13 @@ static float firstPersonMouseLook()
     return pitch;
 }
 
+// a camera esta nos olhos do jogador? (o jogo as vezes mostra a visao de uma criatura)
+static bool firstPersonIsPlayer()
+{
+    return g_gameId != AITD1
+        || ListObjets[currentCameraTargetActor].indexInWorld == CVars[getCVarsIdx(WORLD_NUM_PERSO)];
+}
+
 void firstPersonApply()
 {
     static bool wasOn = false;
@@ -3075,7 +3082,9 @@ void firstPersonApply()
     int y = actorPtr->worldY + actorPtr->stepY - (height * 7) / 8; // Y negativo = para cima
     int z = actorPtr->worldZ + actorPtr->stepZ;
 
-    SetAngleCamera(-(int)firstPersonMouseLook(), (g_firstPersonFlip ? 0 : 0x200) - actorPtr->beta, 0);
+    // na visao da criatura o olhar para cima/baixo do jogador nao vale
+    const int pitch = firstPersonIsPlayer() ? (int)firstPersonMouseLook() : 0;
+    SetAngleCamera(-pitch, (g_firstPersonFlip ? 0 : 0x200) - actorPtr->beta, 0);
     SetPosCamera(x, y, z);
     SetProjection(160, 100, 0, 180, 216);
 }
@@ -3395,6 +3404,10 @@ static void firstPersonAnimPhase(tObject* player, float& phase)
     }
 }
 
+// chute, calculado em firstPersonDrawArms e usado pela perna direita em 3D
+static float g_fpKickUp = 0.f;  // 0..1 = levantando o joelho
+static float g_fpKickOut = 0.f; // 0..1 = perna esticada
+
 // pernas e quadril em 3D, presos aos pes do personagem
 static void firstPersonDrawLegs()
 {
@@ -3461,6 +3474,96 @@ static void firstPersonDrawLegs()
         const float hipF = -0.09f;
         auto legF = [&](float u) { return footF + (hipF - footF) * (u - footU) / (0.48f - footU); };
 
+        // chute: a perna direita sai do chao, presa ao quadril
+        const float up = g_fpKickUp, out_ = g_fpKickOut;
+        if (side == 0 && (up > 0.f || out_ > 0.f))
+        {
+            // { lado, altura, frente } em fracao da altura
+            // parado, carregando (joelho aberto para o lado), impacto e a curva entre os dois
+            auto joint = [&](float* p, const float* rest, const float* load, const float* kick, const float* curve)
+            {
+                for (int i = 0; i < 3; i++)
+                    p[i] = rest[i] + (load[i] - rest[i]) * up + (kick[i] - rest[i]) * out_
+                         + 2.f * up * out_ * (curve[i] - (load[i] + kick[i]) * 0.5f);
+            };
+            // Carnby: chute lateral. Emily: chute frontal, de baixo para cima
+            const float hipRest[3] = { x, 0.48f, hipF },     kneeRest[3] = { x, 0.27f, -0.040f };
+            const float footRest[3] = { x, footU, footF };
+            const float cHipLoad[3] = { 0.07f, 0.49f, -0.04f },  eHipLoad[3] = { 0.05f, 0.49f, -0.06f };
+            const float cHipKick[3] = { 0.04f, 0.50f, 0.00f },   eHipKick[3] = { 0.04f, 0.50f, 0.00f };
+            const float cHipCurve[3] = { 0.06f, 0.50f, -0.02f }, eHipCurve[3] = { 0.045f, 0.495f, -0.03f };
+            const float cKneeLoad[3] = { 0.28f, 0.60f, 0.16f },  eKneeLoad[3] = { 0.05f, 0.62f, 0.22f };
+            const float cKneeKick[3] = { 0.04f, 0.60f, 0.32f },  eKneeKick[3] = { 0.035f, 0.59f, 0.30f };
+            const float cKneeCurve[3] = { 0.28f, 0.66f, 0.30f }, eKneeCurve[3] = { 0.045f, 0.64f, 0.29f };
+            const float cFootLoad[3] = { 0.40f, 0.46f, 0.02f },  eFootLoad[3] = { 0.05f, 0.38f, 0.22f };
+            const float cFootKick[3] = { -0.03f, 0.71f, 0.64f }, eFootKick[3] = { 0.01f, 0.74f, 0.62f };
+            const float cFootCurve[3] = { 0.45f, 0.80f, 0.65f }, eFootCurve[3] = { 0.035f, 0.52f, 0.52f };
+            const float* hipLoad = emily ? eHipLoad : cHipLoad;
+            const float* hipKick = emily ? eHipKick : cHipKick;
+            const float* hipCurve = emily ? eHipCurve : cHipCurve;
+            const float* kneeLoad = emily ? eKneeLoad : cKneeLoad;
+            const float* kneeKick = emily ? eKneeKick : cKneeKick;
+            const float* kneeCurve = emily ? eKneeCurve : cKneeCurve;
+            const float* footLoad = emily ? eFootLoad : cFootLoad;
+            const float* footKick = emily ? eFootKick : cFootKick;
+            const float* footCurve = emily ? eFootCurve : cFootCurve;
+            float hp[3], kp[3], fp[3];
+            joint(hp, hipRest, hipLoad, hipKick, hipCurve);
+            joint(kp, kneeRest, kneeLoad, kneeKick, kneeCurve);
+            joint(fp, footRest, footLoad, footKick, footCurve);
+
+            // trecho da perna em qualquer direcao (espessura perpendicular ao osso)
+            auto limb = [&](const float* a, float wa, const float* b, float wb, int color)
+            {
+                float d[3] = { b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+                const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                for (int i = 0; i < 3; i++)
+                    d[i] /= len;
+                // m: perpendicular ao osso no plano horizontal; n: perpendicular aos dois
+                float m[3] = { d[2], 0.f, -d[0] };
+                float ml = sqrtf(m[0] * m[0] + m[2] * m[2]);
+                if (ml < 0.01f) { m[0] = 1.f; m[2] = 0.f; ml = 1.f; }
+                m[0] /= ml;
+                m[2] /= ml;
+                const float n[3] = { d[1] * m[2] - d[2] * m[1], d[2] * m[0] - d[0] * m[2], d[0] * m[1] - d[1] * m[0] };
+                static const float corner[4][2] = { { -1, -1 }, { 1, -1 }, { 1, 1 }, { -1, 1 } };
+                float v[8][3];
+                for (int i = 0; i < 4; i++)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        v[i][k] = a[k] + (m[k] * corner[i][0] + n[k] * corner[i][1]) * wa;
+                        v[i + 4][k] = b[k] + (m[k] * corner[i][0] + n[k] * corner[i][1]) * wb;
+                    }
+                quad(v[0], v[1], v[5], v[4], firstPersonShade(color, 0.8f));
+                quad(v[1], v[2], v[6], v[5], firstPersonShade(color, 0.85f));
+                quad(v[2], v[3], v[7], v[6], color);
+                quad(v[3], v[0], v[4], v[7], firstPersonShade(color, 0.85f));
+                quad(v[4], v[5], v[6], v[7], color);
+            };
+            limb(hp, 0.046f * thick, kp, 0.042f * thick, // Emily: a coxa fica coberta pela saia
+                 emily ? firstPersonColor(36, 55, 44) : legColor);
+            limb(kp, 0.040f * thick, fp, 0.033f * thick, legColor);
+            // sapato: o bico aponta para o alvo (para a frente, para o centro e um pouco para cima)
+            const float aimRest[3] = { 0.f, 0.f, 1.f },           aimLoad[3] = { -0.20f, -0.20f, 0.95f };
+            const float aimKick[3] = { -0.55f, 0.45f, 0.70f },    aimCurve[3] = { -0.85f, 0.30f, 0.45f };
+            const float eAimLoad[3] = { 0.f, -0.70f, 0.70f },     eAimKick[3] = { 0.f, 0.75f, 0.66f };
+            const float eAimCurve[3] = { 0.f, -0.10f, 0.99f };
+            float aim[3];
+            joint(aim, aimRest, emily ? eAimLoad : aimLoad, emily ? eAimKick : aimKick, emily ? eAimCurve : aimCurve);
+            const float aimLen = sqrtf(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2]);
+            float heel[3], instep[3], tip[3];
+            for (int i = 0; i < 3; i++)
+            {
+                const float d = aim[i] / aimLen;
+                heel[i] = fp[i] - d * 0.028f;
+                instep[i] = fp[i] + d * 0.055f;
+                tip[i] = fp[i] + d * 0.135f;
+            }
+            limb(heel, 0.028f * thick, instep, 0.030f * thick, shoeColor);
+            limb(instep, 0.030f * thick, tip, 0.007f * thick, firstPersonShade(shoeColor, 1.2f)); // bico fino
+            continue;
+        }
+
         if (emily)
         {
             // so a canela, abaixo da barra: a coxa fica dentro da saia
@@ -3522,10 +3625,11 @@ static sBody* firstPersonHandBody()
 // posicao do item e das maos; itens compridos (rifle, espada) apontam para a frente
 struct sHandPose
 {
-    int turn, tilt;
+    int turn, tilt, roll;     // angulos do modelo (1024 = 360 graus)
     float x, y, z;            // posicao do modelo na frente da camera
     float gripX, gripY;       // mao direita, na tela 320x200
     float supportX, supportY; // mao esquerda, ao mirar
+    float muzzleX, muzzleY;   // ponta do cano, na tela
     float aim;                // 0 = segurando, 1 = mirando com as duas maos
     float drop;               // quanto a arma inteira desce na tela ao mirar
     bool isLong;
@@ -3535,6 +3639,175 @@ static float g_fpAim = 0.f;
 static float g_fpRun = 0.f;      // 1 = correndo com a arma
 static float g_fpRunPhase = 0.f; // fase do passo (andando ou correndo)
 static float g_fpWalk = 0.f;     // 1 = andando
+
+int firstPersonFirearm(); // 0 = sem arma de fogo, 1 = rifle, 2 = revolver
+
+// a Emily segura o revolver so com a mao direita; o Carnby, com as duas
+static bool firstPersonOneHanded()
+{
+    return g_gameId == AITD1 && CVars[getCVarsIdx(CHOOSE_PERSO)] == 1;
+}
+
+// ---- recuo do tiro ----
+static int g_fpShotGun = 0;      // 0 = nenhum tiro em andamento, 1 = rifle, 2 = revolver
+static float g_fpShotAge = 0.f;  // tempo desde o tiro (60 = 1 segundo)
+
+// pose da arma em um momento do recuo
+struct sKickPose
+{
+    float age;                // quando chega nesta pose
+    float tilt, inward;       // inclinacao (256 = cano para cima) e giro para a esquerda
+    float gripX, gripY;       // mao direita, na tela 320x200
+    float distance;           // maior = arma mais longe (menor na tela)
+    float weight;             // 0 = pose normal, 1 = pose do recuo
+};
+
+// Tirado das animacoes originais do tiro (LISTANIM / LISTANI2: 12 = rifle, 128 = revolver):
+// o cano salta para cima, a arma fica em pe junto ao corpo e volta para a mira.
+static bool firstPersonKick(sKickPose& out)
+{
+    static const sKickPose rifle[] = {
+        {   0.f,  20.f,  25.f, 236.f, 200.f, 0.40f, 0.f },
+        {  10.f, 222.f,  30.f, 236.f, 150.f, 0.75f, 1.f }, // tranco: cano para o alto
+        {  30.f, 200.f,  70.f, 226.f, 138.f, 0.80f, 1.f }, // mao esquerda acima da cabeca
+        {  50.f, 176.f, 120.f, 230.f, 166.f, 0.85f, 1.f }, // arma cruzada no peito
+        {  70.f, 164.f, 128.f, 232.f, 172.f, 0.85f, 1.f },
+        { 100.f,  20.f,  25.f, 236.f, 200.f, 0.40f, 0.f } };
+    static const sKickPose revolver[] = {
+        {   0.f,  12.f,  14.f, 184.f, 146.f, 2.60f, 0.f },
+        {  10.f, 190.f,  40.f, 232.f,  82.f, 2.90f, 1.f }, // as duas maos sobem ao lado da cabeca
+        {  14.f, 186.f,  40.f, 232.f,  84.f, 2.90f, 1.f },
+        {  32.f,  12.f,  14.f, 184.f, 146.f, 2.60f, 0.f } };
+    static const sKickPose revolverOneHand[] = {
+        {   0.f,  12.f,  14.f, 184.f, 146.f, 2.60f, 0.f },
+        {  10.f, 200.f, -25.f, 252.f,  96.f, 2.90f, 1.f }, // so a mao direita, para cima e para fora
+        {  30.f,  90.f,  10.f, 222.f, 120.f, 2.80f, 1.f }, // desce com o cano ainda alto
+        {  46.f,  12.f,  14.f, 184.f, 146.f, 2.60f, 0.f } };
+
+    if (!g_fpShotGun)
+        return false;
+    const sKickPose* keys = g_fpShotGun == 1 ? rifle : firstPersonOneHanded() ? revolverOneHand : revolver;
+    const int count = g_fpShotGun == 1 ? 6 : 4;
+    if (g_fpShotAge >= keys[count - 1].age)
+        return false;
+
+    int i = 0;
+    while (g_fpShotAge >= keys[i + 1].age)
+        i++;
+    const sKickPose& a = keys[i];
+    const sKickPose& b = keys[i + 1];
+    float t = (g_fpShotAge - a.age) / (b.age - a.age);
+    t = i == 0 ? 1.f - (1.f - t) * (1.f - t) : t * t * (3.f - 2.f * t); // o tranco comeca rapido
+    auto mix = [t](float from, float to) { return from + (to - from) * t; };
+    out.tilt = mix(a.tilt, b.tilt);
+    out.inward = mix(a.inward, b.inward);
+    out.gripX = mix(a.gripX, b.gripX);
+    out.gripY = mix(a.gripY, b.gripY);
+    out.distance = mix(a.distance, b.distance);
+    out.weight = mix(a.weight, b.weight);
+    // na ida e na volta a pose do recuo fica fixa e so o peso muda, para ligar com qualquer pose normal
+    if (a.weight != b.weight)
+    {
+        const sKickPose& full = a.weight > b.weight ? a : b;
+        const float weight = out.weight;
+        out = full;
+        out.weight = weight;
+    }
+    return true;
+}
+
+// ---- como cada item fica na mao (AITD1, numero do objeto em OBJETS.ITD) ----
+// Os modelos tem a ponta para -Z e o cabo para +Z; Y cresce para baixo.
+enum { HOLD_ITEM, HOLD_WEAPON, HOLD_BOW };
+struct sHoldStyle
+{
+    int item, kind;
+    float gx, gy, gz;         // ponto do modelo que fica dentro da mao
+    float tilt, inward, spin; // ponta para cima, para a esquerda, e giro em torno do proprio eixo (1024 = 360 graus)
+    float gripX, gripY;       // mao na tela 320x200
+    float distance;           // maior = menor na tela
+};
+static const sHoldStyle g_fpHoldStyles[] = {
+    {  13, HOLD_ITEM,   0.f, -1520.f,     0.f,   0.f,  40.f,   0.f, 246.f, 112.f,  7000.f }, // lampiao: pela alca
+    {  96, HOLD_ITEM,   0.f,   100.f,  1100.f,  16.f, 236.f,   0.f, 262.f, 146.f,  8200.f }, // jarra: pela asa
+    {  25, HOLD_BOW,    0.f,     0.f,   -60.f,  20.f,  60.f,  30.f, 244.f, 156.f,  5200.f }, // arco
+    {  38, HOLD_WEAPON, 0.f,     0.f,  1450.f, 120.f,  70.f,   0.f, 248.f, 170.f,  5200.f }, // sabre
+    {  81, HOLD_WEAPON, 0.f,     0.f,  1350.f, 120.f,  70.f,   0.f, 248.f, 170.f,  5200.f }, // espada
+    {  78, HOLD_WEAPON, 0.f,     0.f,  1000.f, 100.f,  80.f, 150.f, 244.f, 166.f,  9000.f }, // punhais
+    { 111, HOLD_WEAPON, 0.f,     0.f,  1000.f, 100.f,  80.f, 150.f, 244.f, 166.f,  9000.f },
+    { 112, HOLD_WEAPON, 0.f,  -100.f,   700.f, 100.f,  80.f, 150.f, 244.f, 166.f,  9000.f },
+    { 172, HOLD_WEAPON, 0.f,     0.f,  1000.f, 100.f,  80.f, 150.f, 244.f, 166.f,  9000.f }, // facas
+    { 173, HOLD_WEAPON, 0.f,     0.f,  1000.f, 100.f,  80.f, 150.f, 244.f, 166.f,  9000.f },
+    {  37, HOLD_ITEM,   0.f,     0.f,  1700.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f }, // chaves: pela argola
+    {  53, HOLD_ITEM,   0.f,     0.f,  1700.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f },
+    { 108, HOLD_ITEM,   0.f,     0.f,  1500.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f },
+    { 141, HOLD_ITEM,   0.f,     0.f,  1700.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f },
+    { 144, HOLD_ITEM,   0.f,     0.f,  1600.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f },
+    { 163, HOLD_ITEM,   0.f,     0.f,  1700.f, 100.f, 110.f,   0.f, 240.f, 162.f, 13000.f },
+    { 232, HOLD_ITEM, -100.f, -100.f, -1500.f, 100.f, 580.f, -150.f, 244.f, 166.f,  9000.f }, // gancho: pela haste
+};
+
+static const sHoldStyle* firstPersonHoldStyle()
+{
+    if (g_gameId != AITD1)
+        return nullptr;
+    for (const sHoldStyle& style : g_fpHoldStyles)
+        if (style.item == inHandTable[currentInventory])
+            return &style;
+    return nullptr;
+}
+
+// ---- golpes com arma branca e arremesso ----
+// uma pose por quadro da animacao original (LISTANIM / LISTANI2), vista pelos olhos do personagem
+struct sSwingKey
+{
+    float tilt, inward;
+    float gripX, gripY;
+    float distance;           // multiplica a distancia do item
+};
+struct sSwing
+{
+    int anim, count;
+    bool twoHands;
+    sSwingKey keys[4];
+};
+static const sSwing g_fpSwings[] = {
+    { 37, 2, false, { {  40.f,  170.f, 104.f, 150.f, 1.00f }, {  30.f, -150.f, 306.f, 144.f, 1.00f } } }, // esquerda: corta da esquerda para a direita
+    { 39, 2, false, { {  70.f,  -50.f, 318.f, 116.f, 0.90f }, { -10.f,   70.f, 136.f, 160.f, 1.15f } } }, // direita: arma atras e estoca para a frente
+    { 40, 3, false, { {  90.f,  130.f, 112.f, 104.f, 0.95f }, { 120.f, -100.f, 286.f, 126.f, 1.00f }, { -40.f, -90.f, 296.f, 214.f, 1.00f } } }, // tras: do rosto para fora
+    { 41, 2, true,  { { 300.f,    0.f, 186.f,  30.f, 0.90f }, { -50.f,    0.f, 170.f, 186.f, 1.05f } } }, // frente: as duas maos, de cima para baixo
+    { 11, 4, false, { {  70.f,   60.f, 236.f, 165.f, 1.00f }, {  60.f,  -40.f, 326.f, 172.f, 0.90f }, { 290.f, -20.f, 256.f, 26.f, 0.90f }, { 30.f, 40.f, 150.f, 112.f, 1.25f } } }, // arremesso
+};
+static sSwingKey g_fpSwing = {};
+static float g_fpSwingWeight = 0.f; // 0 = pose normal, 1 = pose do golpe
+static bool g_fpSwingTwoHands = false;
+
+// posicao do golpe em um quadro da animacao; t vai de 0 a 1 dentro do quadro
+static void firstPersonSwingAt(const sSwing& swing, int frame, float t)
+{
+    g_fpSwingTwoHands = swing.twoHands;
+    if (frame >= swing.count) // quadros finais: volta para a pose normal
+    {
+        g_fpSwing = swing.keys[swing.count - 1];
+        g_fpSwingWeight = 1.f - t;
+        return;
+    }
+    const sSwingKey& to = swing.keys[frame];
+    if (frame == 0)
+    {
+        g_fpSwing = to;
+        g_fpSwingWeight = t * (2.f - t);
+        return;
+    }
+    const sSwingKey& from = swing.keys[frame - 1];
+    const float e = t * t * (3.f - 2.f * t);
+    g_fpSwing.tilt = from.tilt + (to.tilt - from.tilt) * e;
+    g_fpSwing.inward = from.inward + (to.inward - from.inward) * e;
+    g_fpSwing.gripX = from.gripX + (to.gripX - from.gripX) * e;
+    g_fpSwing.gripY = from.gripY + (to.gripY - from.gripY) * e;
+    g_fpSwing.distance = from.distance + (to.distance - from.distance) * e;
+    g_fpSwingWeight = 1.f;
+}
 
 static bool firstPersonHandPose(sHandPose& pose)
 {
@@ -3553,10 +3826,13 @@ static bool firstPersonHandPose(sHandPose& pose)
     if (size < 1.f)
         return false;
 
-    pose.isLong = length > width * 2.5f && length > sizeY * 2.5f;
-    const float k = pose.isLong ? g_fpAim : 0.f;
+    const sHoldStyle* style = firstPersonHoldStyle();
+    pose.isLong = !style && length > width * 2.5f && length > sizeY * 2.5f;
+    // o revolver e curto e tem pose propria
+    const bool revolver = firstPersonFirearm() == 2;
+    const float k = pose.isLong || revolver ? g_fpAim : 0.f;
     const float r = pose.isLong ? g_fpRun * (1.f - k) : 0.f; // mirar tem prioridade
-    pose.aim = k > r ? k : r; // quanto a mao esquerda esta na arma // quanto a mao esquerda esta na arma
+    pose.aim = k > r ? k : r; // quanto a mao esquerda esta na arma
     const float bob = sinf(g_fpRunPhase) * g_fpRun * (1.f - k);
     // balanco suave ao andar (mirando, a arma fica firme)
     const float step = sinf(g_fpRunPhase) * g_fpWalk * (1.f - k) * (1.f - g_fpRun);
@@ -3568,13 +3844,76 @@ static bool firstPersonHandPose(sHandPose& pose)
     pose.gripX = (pose.isLong ? 232.f * m + 236.f * k + 228.f * r : 248.f) + bob * 4.f + step * 5.f;
     pose.gripY = (pose.isLong ? 200.f * m + 200.f * k + 172.f * r : 160.f) + fabsf(bob) * 9.f + fabsf(step) * 6.f;
     // descanso: ponta para o chao (tilt negativo), aparecendo a coronha e a mao
-    pose.tilt = pose.isLong ? ((int)(-140.f * m + 20.f * k + 210.f * r) & 1023) : 70;
-    const int inward = pose.isLong ? (int)(30.f * m + 25.f * k + 145.f * r) : 60;
-    pose.turn = (alongZ ? 512 : 768) + inward; // cano para a frente
+    float tilt = pose.isLong ? -140.f * m + 20.f * k + 210.f * r : 70.f;
+    float inward = pose.isLong ? 30.f * m + 25.f * k + 145.f * r : 60.f;
+    float distance = pose.isLong ? size * (0.9f - 0.5f * k) : size * 216.f / 55.f;
+    float drop = 40.f * k;
+
+    if (revolver)
+    {
+        // descanso (1 - k) e mirando (k): bracos esticados, cano logo abaixo da mira
+        const float n = 1.f - k;
+        pose.gripX = 244.f * n + 184.f * k + bob * 4.f + step * 5.f;
+        pose.gripY = 168.f * n + 146.f * k + fabsf(bob) * 9.f + fabsf(step) * 6.f;
+        tilt = 50.f * n + 12.f * k;
+        inward = 60.f * n + 14.f * k;
+        distance = size * (3.2f * n + 2.6f * k);
+        drop = 0.f;
+        if (firstPersonOneHanded())
+            pose.aim = 0.f;
+    }
+
+    float spin = 0.f;
+    const bool bow = style && style->kind == HOLD_BOW;
+    const float draw = bow ? g_fpAim : 0.f; // arco sendo puxado
+    if (style)
+    {
+        const float up = style->kind == HOLD_WEAPON ? g_fpAim : 0.f; // em guarda: ergue a arma
+        const float sway = sinf(g_fpRunPhase) * (g_fpRun * 4.f + g_fpWalk * (1.f - g_fpRun) * 5.f);
+        pose.gripX = style->gripX - 16.f * up - 78.f * draw + sway * (1.f - draw);
+        pose.gripY = style->gripY - 14.f * up - 36.f * draw + fabsf(sway) * 1.6f * (1.f - draw);
+        tilt = style->tilt * (1.f - draw) + 30.f * up;
+        inward = style->inward * (1.f - draw) + 20.f * draw;
+        spin = style->spin;
+        distance = style->distance * (1.f + 0.35f * draw);
+        drop = 0.f;
+        pose.aim = draw;
+    }
+
+    // tiro: sai da pose normal para a do recuo e volta
+    sKickPose kick;
+    if ((pose.isLong || revolver) && firstPersonKick(kick))
+    {
+        const float w = kick.weight;
+        tilt += (kick.tilt - tilt) * w;
+        inward += (kick.inward - inward) * w;
+        pose.gripX += (kick.gripX - pose.gripX) * w;
+        pose.gripY += (kick.gripY - pose.gripY) * w;
+        distance += (size * kick.distance - distance) * w;
+        drop *= 1.f - w;
+        if (pose.aim < w && !(revolver && firstPersonOneHanded()))
+            pose.aim = w; // a mao esquerda continua na arma
+    }
+    // golpe ou arremesso
+    if (g_fpSwingWeight > 0.f)
+    {
+        const float w = g_fpSwingWeight;
+        // o gancho e segurado ao contrario: o giro do golpe soma a meia volta dele
+        const float base = style && style->inward > 512.f ? 512.f : 0.f;
+        tilt += (g_fpSwing.tilt - tilt) * w;
+        inward += (g_fpSwing.inward + base - inward) * w;
+        pose.gripX += (g_fpSwing.gripX - pose.gripX) * w;
+        pose.gripY += (g_fpSwing.gripY - pose.gripY) * w;
+        distance *= 1.f + (g_fpSwing.distance - 1.f) * w;
+        drop *= 1.f - w;
+        pose.aim += ((g_fpSwingTwoHands ? 1.f : 0.f) - pose.aim) * w;
+    }
+    pose.tilt = (int)tilt & 1023;
+    pose.turn = (alongZ ? 512 : 768) + (int)inward; // cano para a frente
 
     // ponto do modelo que fica na mao: perto da coronha nos itens compridos
     float gx = (zv.ZVX1 + zv.ZVX2) * 0.5f;
-    const float gy = (zv.ZVY1 + zv.ZVY2) * 0.5f;
+    float gy = (zv.ZVY1 + zv.ZVY2) * 0.5f;
     float gz = (zv.ZVZ1 + zv.ZVZ2) * 0.5f;
     float ax = 0.f, az = 0.f; // do ponto da mao ate o apoio no cano
     if (pose.isLong)
@@ -3582,12 +3921,27 @@ static bool firstPersonHandPose(sHandPose& pose)
         if (alongZ) { gz = zv.ZVZ1 + sizeZ * 0.75f; az = -sizeZ * (0.35f + 0.25f * r); }
         else        { gx = zv.ZVX1 + sizeX * 0.75f; ax = -sizeX * (0.35f + 0.25f * r); }
     }
+    if (revolver) // cabo da arma
+    {
+        gy = zv.ZVY1 + sizeY * 0.72f;
+        gz = zv.ZVZ1 + sizeZ * 0.82f;
+    }
+    if (style)
+    {
+        gx = style->gx;
+        gy = style->gy;
+        gz = style->gz;
+    }
 
     const float toRad = 6.2831853f / 1024.f;
     const float ct = cosf(pose.turn * toRad), st = sinf(pose.turn * toRad);
     const float ca = cosf(pose.tilt * toRad), sa = sinf(pose.tilt * toRad);
+    const float cs = cosf(spin * toRad), ss = sinf(spin * toRad);
     auto rotate = [&](float x, float y, float z, float* out)
     {
+        const float side = x;
+        x = side * cs - y * ss;
+        y = side * ss + y * cs;
         const float rz = x * st + z * ct;
         out[0] = x * ct - z * st;
         out[1] = y * ca - rz * sa;
@@ -3598,7 +3952,6 @@ static bool firstPersonHandPose(sHandPose& pose)
     rotate(gx, gy, gz, grip);
     rotate(ax, 0.f, az, offset);
 
-    const float distance = pose.isLong ? size * (0.9f - 0.5f * k) : size * 216.f / 55.f;
     const float handX = (pose.gripX - 160.f) * distance / 216.f;
     const float handY = (pose.gripY - 100.f) * distance / 216.f;
     pose.x = handX - grip[0];
@@ -3606,11 +3959,244 @@ static bool firstPersonHandPose(sHandPose& pose)
     pose.z = distance - grip[2];
     pose.supportX = 160.f + (handX + offset[0]) * 216.f / (distance + offset[2]);
     pose.supportY = 100.f + (handY + offset[1]) * 216.f / (distance + offset[2]);
+    if (revolver || style || g_fpSwingWeight > 0.5f) // a mao esquerda fecha por cima da direita
+    {
+        pose.supportX = pose.gripX - 13.f;
+        pose.supportY = pose.gripY + 5.f;
+    }
+    if (bow) // a esquerda passa a segurar o arco e a direita puxa a corda ate perto do rosto
+    {
+        const float pull = draw * (1.f - g_fpSwingWeight);
+        pose.supportX = pose.gripX;
+        pose.supportY = pose.gripY;
+        pose.gripX += 62.f * pull;
+        pose.gripY += 26.f * pull;
+    }
     // mirando: desce a arma e as maos juntas, sem mudar o angulo nem o lado (maior = mais baixo)
-    pose.drop = 40.f * k;
+    pose.drop = drop;
     pose.gripY += pose.drop;
     pose.supportY += pose.drop;
+
+    // ponta do cano: media dos pontos do modelo na extremidade oposta a coronha
+    pose.muzzleX = pose.supportX;
+    pose.muzzleY = pose.supportY;
+    if (pose.isLong || revolver)
+    {
+        const float tip = (alongZ ? zv.ZVZ1 : zv.ZVX1) + length * 0.04f;
+        float sum[3] = { 0.f, 0.f, 0.f };
+        int count = 0;
+        for (const auto& vertex : body->m_vertices)
+        {
+            if ((alongZ ? vertex.z : vertex.x) > tip)
+                continue;
+            sum[0] += vertex.x;
+            sum[1] += vertex.y;
+            sum[2] += vertex.z;
+            count++;
+        }
+        if (count > 0)
+        {
+            float muzzle[3];
+            rotate(sum[0] / count, sum[1] / count, sum[2] / count, muzzle);
+            const float depth = pose.z + muzzle[2];
+            if (depth > 1.f)
+            {
+                pose.muzzleX = 160.f + (pose.x + muzzle[0]) * 216.f / depth;
+                pose.muzzleY = 100.f + (pose.y + muzzle[1]) * 216.f / depth + pose.drop;
+            }
+        }
+    }
+
+    // mesmos angulos de cima, na ordem em que o motor gira o modelo (Y, Z, X)
+    pose.roll = 0;
+    if (spin != 0.f)
+    {
+        const float toUnits = 1.f / toRad;
+        pose.roll = (int)(asinf(ss * ct) * toUnits) & 1023;
+        pose.turn = (int)(atan2f(st, cs * ct) * toUnits) & 1023;
+        pose.tilt = (pose.tilt + (int)(atan2f(-ss * st, cs) * toUnits)) & 1023;
+    }
     return true;
+}
+
+// arma de fogo na mao? 0 = nao, 1 = rifle, 2 = revolver
+// (reconhecidas pelo script do item: sao os dois unicos do AITD1 que atiram)
+int firstPersonFirearm() // usada tambem na pose da arma e em input.cpp
+{
+    const int item = inHandTable[currentInventory];
+    if (g_gameId != AITD1 || item == -1)
+        return 0;
+    const int life = ListWorldObjets[item].foundLife;
+    return life == 12 ? 1 : life == 365 ? 2 : 0;
+}
+
+static bool g_fpShotFlash = false; // guarda a ponta do cano no primeiro quadro do tiro
+
+// percebe o tiro e conta o tempo; chamada uma vez por quadro, antes dos bracos
+static void firstPersonUpdateShot(const tObject* player)
+{
+    static bool wasShooting = false;
+    static unsigned int shotTime = 0;
+    const int firearm = firstPersonFirearm();
+    // 5 = a bala sai neste quadro (GereFrappe); sem municao o jogo nao chega aqui
+    const bool shooting = firearm && player->animActionType == 5;
+    if (shooting && !wasShooting)
+    {
+        g_fpShotGun = firearm;
+        g_fpShotFlash = true;
+        shotTime = timer;
+    }
+    wasShooting = shooting;
+
+    // golpe ou arremesso com o item da mao: acompanha a animacao do personagem
+    const int item = inHandTable[currentInventory];
+    const sSwing* swing = nullptr;
+    if (g_gameId == AITD1 && item != -1 && item != 2)
+        for (const sSwing& candidate : g_fpSwings)
+            if (candidate.anim == player->ANIM)
+                swing = &candidate;
+    sAnimation* anim = swing ? HQR_Get(HQ_Anims, player->ANIM) : nullptr;
+    sBody* playerBody = swing && player->bodyNum != -1 ? HQR_Get(HQ_Bodys, player->bodyNum) : nullptr;
+    if (anim && playerBody && player->frame >= 0 && player->frame < anim->m_numFrames && playerBody->m_scratchBuffer.size() >= 6)
+    {
+        const int length = anim->m_frames[player->frame].m_timestamp;
+        const int elapsed = (u16)((u16)timer - *(u16*)(playerBody->m_scratchBuffer.data() + 4));
+        firstPersonSwingAt(*swing, player->frame, length > 0 && elapsed < length ? (float)elapsed / length : 1.f);
+    }
+    else
+        g_fpSwingWeight = fmaxf(g_fpSwingWeight - 0.12f, 0.f);
+
+    g_fpShotAge = (float)(timer - shotTime);
+    if (g_fpShotAge > 120.f || firearm != g_fpShotGun)
+        g_fpShotGun = 0;
+}
+
+static point3dStruct g_fpMuzzle = {}; // ponta do cano no modelo do personagem, de onde a bala sai
+static bool g_fpMuzzleReady = false;  // o personagem esta com a arma apontada
+
+// Onde a bala vai bater, na tela 320x200. No jogo o tiro sai do cano, abaixo dos olhos,
+// e segue reto na horizontal, mesmo olhando para cima ou para baixo.
+static void firstPersonShotPoint(const tObject* player, float& screenX, float& screenY)
+{
+    const int half = 150;  // mesma folga da bala no script do tiro (LM_FIRE)
+    const float angle = player->beta * 6.2831853f / 1024.f;
+    const float forwardX = sinf(angle), forwardZ = -cosf(angle);
+
+    // caminha ate a parede ou a criatura mais proxima, como checkLineProjectionWithActors
+    float travel = 0.f;
+    bool blocked = false;
+    while (!blocked && travel < 12000.f)
+    {
+        travel += half;
+        const int x = player->roomX + g_fpMuzzle.x + (int)(forwardX * travel);
+        const int y = player->roomY + g_fpMuzzle.y;
+        const int z = player->roomZ + g_fpMuzzle.z + (int)(forwardZ * travel);
+        ZVStruct zv;
+        zv.ZVX1 = x - half; zv.ZVX2 = x + half;
+        zv.ZVY1 = y - half; zv.ZVY2 = y + half;
+        zv.ZVZ1 = z - half; zv.ZVZ2 = z + half;
+        blocked = AsmCheckListCol(&zv, &roomDataTable[player->room]) > 0;
+        for (size_t i = 0; i < ListObjets.size() && !blocked; i++)
+        {
+            tObject* other = &ListObjets[i];
+            if (other == player || other->indexInWorld == -1 || (other->objectType & AF_SPECIAL))
+                continue;
+            ZVStruct local = zv;
+            if (other->room != player->room)
+                AdjustZV(&local, player->room, other->room);
+            blocked = CubeIntersect(&local, &other->zv) != 0;
+        }
+    }
+
+    // do ponto atingido para a tela, com a mesma camera de firstPersonApply
+    const float dx = g_fpMuzzle.x + forwardX * travel;
+    const float dz = g_fpMuzzle.z + forwardZ * travel;
+    const float ahead = dx * forwardX + dz * forwardZ;
+    const float side = dx * forwardZ - dz * forwardX;
+    const float below = g_fpMuzzle.y + (player->zv.ZVY2 - player->zv.ZVY1) * 0.875f;
+    const float pitch = (int)g_fpPitch * 6.2831853f / 1024.f;
+    const float depth = fmaxf(ahead * cosf(pitch) - below * sinf(pitch), 300.f);
+    screenX = 160.f + side * 180.f / depth;
+    screenY = 100.f + (below * cosf(pitch) + ahead * sinf(pitch)) * 216.f / depth;
+    // sempre visivel e sem ficar escondida atras da arma
+    screenX = fminf(fmaxf(screenX, 110.f), 210.f);
+    screenY = fminf(fmaxf(screenY, 12.f), 150.f);
+}
+
+// mira vermelha no ponto em que a bala vai bater, enquanto a arma esta apontada
+static void firstPersonDrawCrosshair(const tObject* player, bool restart)
+{
+    static float aimX = 160.f, aimY = 100.f;
+    float x, y;
+    firstPersonShotPoint(player, x, y);
+    const float follow = restart ? 1.f : 0.35f; // desliza ate o novo ponto, sem pular
+    aimX += (x - aimX) * follow;
+    aimY += (y - aimY) * follow;
+
+    // ajustes: tamanho e grossura da mira, em pontos da tela 320x200
+    const float size = 5.f, thick = 0.6f, border = 0.5f;
+    const int black = firstPersonColor(0, 0, 0);
+    const int red = firstPersonColor(255, 0, 0);
+    for (int pass = 0; pass < 2; pass++) // contorno preto e depois o vermelho
+    {
+        const float a = pass ? size : size + border;
+        const float b = pass ? thick : thick + border;
+        const float across[4][2] = { { -a, -b }, { a, -b }, { a, b }, { -a, b } };
+        const float down[4][2] = { { -b, -a }, { b, -a }, { b, a }, { -b, a } };
+        firstPersonScreenPoly(across, 4, aimX, aimY, 50.001f, false, pass ? red : black);
+        firstPersonScreenPoly(down, 4, aimX, aimY, 50.001f, false, pass ? red : black);
+    }
+}
+
+// clarao e fumaca saindo do cano; age = tempo desde o tiro (60 = 1 segundo)
+static void firstPersonDrawShot(float age, float x, float y, float scale)
+{
+    const float flashTime = 7.f, smokeTime = 45.f;
+    float ring[8][2];
+
+    // fumaca: tres nuvens que sobem, crescem e somem
+    for (int i = 0; i < 3; i++)
+    {
+        const float t = (age - 3.f - i * 4.f) / (smokeTime - 8.f);
+        if (t <= 0.f || t >= 1.f)
+            continue;
+        const float radius = (t < 0.4f ? 3.f + 12.f * t : 7.8f * (1.f - t) / 0.6f) * scale;
+        for (int k = 0; k < 8; k++)
+        {
+            const float wobble = 0.8f + 0.4f * firstPersonNoise(k, i);
+            ring[k][0] = radius * wobble * cosf(k * 0.7853982f);
+            ring[k][1] = radius * wobble * sinf(k * 0.7853982f);
+        }
+        const float grey = 135.f - 45.f * t - i * 10.f;
+        firstPersonScreenPoly(ring, 8, x + (i - 1) * 5.f * t, y - (10.f + 26.f * t) * scale + i * 3.f, 50.001f, false,
+                              firstPersonColor((int)grey, (int)grey, (int)(grey * 0.95f)));
+    }
+
+    if (age >= flashTime)
+        return;
+
+    // clarao: pontas laranja e amarelas em volta de um miolo branco
+    const float size = (1.f - 0.6f * age / flashTime) * scale;
+    for (int layer = 0; layer < 2; layer++)
+    {
+        const int color = layer ? firstPersonColor(255, 220, 90) : firstPersonColor(235, 120, 30);
+        for (int k = 0; k < 8; k++)
+        {
+            const float angle = k * 0.7853982f + 0.3f;
+            const float reach = (layer ? 13.f : 22.f) * (0.65f + 0.5f * firstPersonNoise(k, 7)) * size;
+            const float base = (layer ? 4.f : 6.f) * size;
+            const float spike[3][2] = { { -base * sinf(angle), base * cosf(angle) },
+                                        { reach * cosf(angle), reach * sinf(angle) },
+                                        { base * sinf(angle), -base * cosf(angle) } };
+            firstPersonScreenPoly(spike, 3, x, y, 50.001f, false, color);
+        }
+    }
+    for (int k = 0; k < 8; k++)
+    {
+        ring[k][0] = 4.5f * size * cosf(k * 0.7853982f);
+        ring[k][1] = 4.5f * size * sinf(k * 0.7853982f);
+    }
+    firstPersonScreenPoly(ring, 8, x, y, 50.001f, false, firstPersonColor(255, 255, 255));
 }
 
 // desenha o item na mao direita, com o mesmo modelo do inventario
@@ -3654,7 +4240,7 @@ static void firstPersonDrawHandItem()
 
     extern bool g_fpViewModel;
     g_fpViewModel = true;
-    AffObjet((int)pose.x, (int)pose.y, (int)pose.z, pose.tilt, pose.turn, 0, body);
+    AffObjet((int)pose.x, (int)pose.y, (int)pose.z, pose.tilt, pose.turn, pose.roll, body);
     g_fpViewModel = false;
 
     SetAngleCamera(angleX, angleY, angleZ);
@@ -3668,6 +4254,29 @@ static void firstPersonDrawHandItem()
     firstPersonScreenPoly(fingers, 4, pose.gripX, pose.gripY, 50.001f, false, skin);
     if (pose.aim > 0.5f)
         firstPersonScreenPoly(fingers, 4, pose.supportX, pose.supportY, 50.001f, false, skin);
+
+    // arma de fogo: mira e tiro. O clarao fica onde o cano estava ao disparar
+    const int firearm = firstPersonFirearm();
+    static float flashX = 0.f, flashY = 0.f;
+    if (g_fpShotGun)
+    {
+        if (g_fpShotFlash)
+        {
+            flashX = pose.muzzleX;
+            flashY = pose.muzzleY;
+            g_fpShotFlash = false;
+        }
+        if (g_fpShotAge < 45.f)
+            firstPersonDrawShot(g_fpShotAge, flashX, flashY, g_fpShotGun == 1 ? 1.f : 0.8f);
+    }
+    // durante o recuo a arma nao esta apontada: a mira some e volta com ela
+    sKickPose kick;
+    const bool kicked = firstPersonKick(kick) && kick.weight > 0.3f;
+    static bool wasAiming = false;
+    const bool aiming = firearm && g_fpMuzzleReady && g_fpAim > 0.5f && !kicked && !g_firstPersonFlip;
+    if (aiming)
+        firstPersonDrawCrosshair(player, !wasAiming);
+    wasAiming = aiming;
 }
 
 // bracos do personagem balancando enquanto ele corre
@@ -3695,7 +4304,7 @@ static void firstPersonDrawArms()
 
     // luta: qualquer acao do objeto 2 que nao seja procurar (64), fechar (128) ou empurrar (256)
     static float guard = 0.f; // 0 = bracos escondidos, 1 = em guarda
-    static int strike = 0;       // 8 = direita (abre e vem de lado), 4 = esquerda (direto), 1 = chute
+    static int strike = 0;       // 8 = direita (abre e vem de lado), 4 = esquerda (gancho de baixo), 1 = chute
     static int lastDir = 8;      // ultima seta apertada durante a luta
     static int strikeAnim = -1;  // animacao de golpe do personagem em andamento
     static float windUp = 0.f;   // 0..1 = puxando o golpe
@@ -3766,6 +4375,11 @@ static void firstPersonDrawArms()
     if (guard > 1.f) guard = 1.f;
     if (guard < 0.f) guard = 0.f;
 
+    // o chute e desenhado em 3D, em firstPersonDrawLegs
+    const bool kicking = strike == 1 && guard > 0.f;
+    g_fpKickUp = kicking ? windUp : 0.f;
+    g_fpKickOut = kicking ? reach : 0.f;
+
     show += running ? 0.25f : -0.2f;
     if (show > 1.f) show = 1.f;
     sHandPose pose;
@@ -3803,6 +4417,12 @@ static void firstPersonDrawArms()
     static const float emilyHand[6][2] = { { 225, 159 }, { 218, 148 }, { 219, 138 }, { 228, 134 }, { 239, 140 }, { 243, 151 } };
     static const float emilyFingers[4][2] = { { 218, 148 }, { 219, 138 }, { 228, 134 }, { 226, 146 } };
 
+    // mao aberta (correndo): chata e pontuda, sem polegar aparente, como na 3a pessoa
+    static const float carnbyPalm[4][2] = { { 224, 159 }, { 216, 143 }, { 232, 138 }, { 244, 151 } };
+    static const float carnbyTip[4][2] = { { 216, 143 }, { 209, 127 }, { 217, 124 }, { 232, 138 } };
+    static const float emilyPalm[4][2] = { { 226, 158 }, { 220, 145 }, { 233, 142 }, { 242, 152 } };
+    static const float emilyTip[4][2] = { { 220, 145 }, { 215, 132 }, { 221, 130 }, { 233, 142 } };
+
     const float (*armTop)[2] = emily ? emilyTop : carnbyTop;
     const float (*armSide)[2] = emily ? emilySide : carnbySide;
     const float (*cuffBand)[2] = emily ? emilyCuff : carnbyCuff;
@@ -3817,23 +4437,78 @@ static void firstPersonDrawArms()
         // posicoes na tela 320x200 (lado direito; o esquerdo e espelhado): { mao x, mao y, cotovelo x, cotovelo y }
         static const float rest[4]     = { 221.f, 150.f, 296.f, 248.f };
         static const float swingOut[4] = { 305.f, 136.f, 352.f, 178.f }; // direita: abre o braco para o lado
-        static const float swingEnd[4] = { 128.f, 136.f, 268.f, 182.f }; // e varre na mesma altura ate passar do centro
-        static const float jabBack[4]  = { 250.f, 166.f, 318.f, 232.f }; // esquerda: recolhe
-        static const float jabEnd[4]   = { 188.f, 148.f, 262.f, 222.f }; // e estica reto para a frente
+        static const float swingEnd[4] = {  98.f, 122.f, 240.f, 176.f }; // e varre ate passar bem do centro (anim 263)
+        static const float hookBack[4] = { 292.f, 190.f, 352.f, 222.f }; // esquerda: carrega embaixo, ao lado
+        static const float hookEnd[4]  = { 112.f,  98.f, 226.f, 184.f }; // e sobe cruzando para o outro lado, na altura dos olhos (anim 265)
+        // Emily: guarda fechada no peito, golpes de mao semifechada (8 = direita, 4 = esquerda)
+        static const float eRest[4]      = { 196.f, 150.f, 270.f, 234.f };
+        static const float eRightBack[4] = { 308.f, 126.f, 352.f, 170.f }; // abre o braco para o lado
+        static const float eRightEnd[4]  = {  86.f, 134.f, 220.f, 174.f }; // e cruza ate passar do centro
+        static const float eLeftBack[4]  = { 286.f, 168.f, 350.f, 216.f };
+        static const float eLeftEnd[4]   = { 104.f, 128.f, 218.f, 184.f }; // cruza para o lado direito
+        static const float eKickR[4]     = { 298.f, 150.f, 346.f, 200.f }; // chute: direita aberta para o lado
+        static const float eKickL[4]     = { 262.f,  76.f, 334.f, 160.f }; // chute: esquerda erguida
+        const float slim = emily ? 0.72f : 1.f; // bracos da Emily mais finos
         for (int side = 0; side < 2; side++)
         {
             const bool mirror = side == 1;
             const bool active = strike == (mirror ? 4 : 8);
             const float w = active ? windUp : 0.f;
             const float e = active ? reach : 0.f;
-            const float* back = mirror ? jabBack : swingOut;
-            const float* end = mirror ? jabEnd : swingEnd;
+            const float* start = emily ? eRest : rest;
+            const float* back = emily ? (mirror ? eLeftBack : eRightBack) : (mirror ? hookBack : swingOut);
+            const float* end = emily ? (mirror ? eLeftEnd : eRightEnd) : (mirror ? hookEnd : swingEnd);
 
             float v[4];
             for (int i = 0; i < 4; i++)
-                v[i] = rest[i] + (back[i] - rest[i]) * w + (end[i] - rest[i]) * e;
-            const float down = (1.f - guard) * 110.f + sinf(timer * 0.15f + side * 3.14159f) * 2.f;
-            const float hx = v[0], hy = v[1] + down, ex = v[2], ey = v[3] + down;
+                v[i] = start[i] + (back[i] - start[i]) * w + (end[i] - start[i]) * e;
+            bool open = emily && active && (w > 0.05f || e > 0.05f); // mao semifechada
+            if (emily)
+            {
+                if (active && !mirror) // golpe direito passa por cima, em arco
+                    v[1] -= 72.f * w * e;
+                if (!mirror && strike == 4) // golpe esquerdo: a direita vai junto a frente
+                {
+                    v[0] -= 16.f * reach;
+                    v[1] += 16.f * reach;
+                    open = reach > 0.05f;
+                }
+                if (strike == 1)
+                {
+                    const float pose = fminf(windUp + reach, 1.f);
+                    const float* kick = mirror ? eKickL : eKickR;
+                    for (int i = 0; i < 4; i++)
+                        v[i] += (kick[i] - v[i]) * pose;
+                    open = pose > 0.5f;
+                }
+            }
+            else
+            {
+                if (mirror) // curva do gancho: abre para o lado e para baixo antes de subir
+                {
+                    const float arc = 4.f * w * e;
+                    v[0] += 46.f * arc;
+                    v[1] += 18.f * arc;
+                    v[2] += 22.f * arc;
+                    v[3] += 10.f * arc;
+                }
+                // no chute as maos abaixam: a esquerda fica visivel, mais baixa; a direita sai da tela
+                if (strike == 1)
+                {
+                    const float drop = fminf(windUp + reach, 1.f);
+                    v[0] += (mirror ? -22.f : 30.f) * drop; // lado (negativo = para o centro)
+                    v[1] += (mirror ? 28.f : 75.f) * drop;  // mao para baixo
+                    v[2] += (mirror ? 0.f : 20.f) * drop;
+                    v[3] += (mirror ? 12.f : 60.f) * drop;  // cotovelo para baixo
+                }
+            }
+            // balanco da guarda (anim 264): Carnby sobe e desce um punho de cada vez;
+            // a Emily leva as duas maos juntas para um lado e para o outro
+            const float calm = 1.f - fminf(windUp + reach, 1.f);
+            const float shift = emily ? sinf(timer * 0.105f) * 9.f * calm * (mirror ? -1.f : 1.f) : 0.f;
+            const float down = (1.f - guard) * 110.f
+                + (emily ? sinf(timer * 0.21f) * 2.f : sinf(timer * 0.063f + side * 3.14159f) * 7.f * calm);
+            const float hx = v[0] + shift, hy = v[1] + down, ex = v[2] + shift * 0.5f, ey = v[3] + down;
 
             // braco: faixa do cotovelo ate o punho, em qualquer direcao
             float ux = hx - ex, uy = hy - ey;
@@ -3841,24 +4516,63 @@ static void firstPersonDrawArms()
             ux /= len;
             uy /= len;
             const float wx = hx - ux * 14.f, wy = hy - uy * 14.f;
-            const float a[4][2] = { { ex - uy * 30.f, ey + ux * 30.f }, { wx - uy * 13.f, wy + ux * 13.f },
-                                    { wx + uy * 13.f, wy - ux * 13.f }, { ex + uy * 30.f, ey - ux * 30.f } };
+            const float a[4][2] = { { ex - uy * 30.f * slim, ey + ux * 30.f * slim }, { wx - uy * 13.f * slim, wy + ux * 13.f * slim },
+                                    { wx + uy * 13.f * slim, wy - ux * 13.f * slim }, { ex + uy * 30.f * slim, ey - ux * 30.f * slim } };
+            // parte de cima do braco: do cotovelo ao ombro (fora da tela)
+            const float sx = 360.f, sy = 262.f + down;
+            float vx = ex - sx, vy = ey - sy;
+            const float armLen = sqrtf(vx * vx + vy * vy);
+            vx /= armLen;
+            vy /= armLen;
+            const float upper[4][2] = { { sx - vy * 46.f * slim, sy + vx * 46.f * slim }, { ex - vy * 30.f * slim, ey + vx * 30.f * slim },
+                                        { ex + vy * 30.f * slim, ey - vx * 30.f * slim }, { sx + vy * 46.f * slim, sy - vx * 46.f * slim } };
+            float elbow[8][2]; // arredonda a junta, sem deixar fresta
+            for (int i = 0; i < 8; i++)
+            {
+                elbow[i][0] = ex + 30.f * cosf(i * 0.7853982f);
+                elbow[i][1] = ey + 30.f * sinf(i * 0.7853982f);
+            }
+            firstPersonScreenPoly(upper, 4, 0.f, 0.f, 63.f, mirror, shade);
+            firstPersonScreenPoly(elbow, 8, 0.f, 0.f, 62.5f, mirror, shade);
             firstPersonScreenPoly(a, 4, 0.f, 0.f, 62.f, mirror, sleeve);
-            // o punho foi desenhado em torno de (221, 150)
-            firstPersonScreenPoly(fist, 6, hx - 221.f, hy - 150.f, 58.f, mirror, skin);
-            firstPersonScreenPoly(knuckles, 4, hx - 221.f, hy - 150.f, 56.f, mirror, skinShade);
-        }
-        if (strike == 1) // chute: levanta a perna devagar e solta
-        {
-            static const float leg[4][2] = { { 168, 205 }, { 150, 140 }, { 180, 136 }, { 232, 205 } };
-            static const float shoe[6][2] = { { 148, 140 }, { 140, 118 }, { 150, 104 }, { 172, 102 }, { 184, 116 }, { 182, 136 } };
-            static const float sole[4][2] = { { 146, 130 }, { 144, 116 }, { 154, 108 }, { 160, 128 } };
-            const float dy = (1.f - (0.4f * windUp + reach * (1.f - 0.4f * windUp))) * 105.f;
-            const int legColor = emily ? firstPersonColor(149, 96, 70) : firstPersonColor(66, 96, 96);
-            const int shoeColor = emily ? firstPersonColor(62, 25, 14) : firstPersonColor(45, 45, 39);
-            firstPersonScreenPoly(leg, 4, 0.f, dy, 65.f, false, legColor);
-            firstPersonScreenPoly(shoe, 6, 0.f, dy, 64.f, false, shoeColor);
-            firstPersonScreenPoly(sole, 4, 0.f, dy, 63.f, false, firstPersonShade(shoeColor, 0.7f));
+            if (open)
+            {
+                // { ao longo do braco, para o lado }: mao semifechada: palma, dedos dobrados e polegar recolhido
+                static const float palm[4][2] = { { 0, -9 }, { 16, -13 }, { 16, 11 }, { 0, 9 } };
+                static const float flat[4][2] = { { 16, -13 }, { 27, -9 }, { 28, 6 }, { 16, 11 } };
+                static const float thumb[5][2] = { { 2, 8 }, { 12, 9 }, { 21, 11 }, { 18, 16 }, { 4, 14 } };
+                auto part = [&](const float (*p)[2], int n, float z, int color)
+                {
+                    float q[5][2];
+                    for (int i = 0; i < n; i++)
+                    {
+                        q[i][0] = wx + ux * p[i][0] - uy * p[i][1];
+                        q[i][1] = wy + uy * p[i][0] + ux * p[i][1];
+                    }
+                    firstPersonScreenPoly(q, n, 0.f, 0.f, z, mirror, color);
+                };
+                part(palm, 4, 58.f, skin);
+                part(thumb, 5, 57.f, skin);
+                part(flat, 4, 56.f, skinShade);
+            }
+            else
+            {
+                // o punho foi desenhado em torno de (221, 150); o da Emily e menor
+                const float size = emily ? 0.8f : 1.f;
+                float f[6][2], k[4][2];
+                for (int i = 0; i < 6; i++)
+                {
+                    f[i][0] = hx + (fist[i][0] - 221.f) * size;
+                    f[i][1] = hy + (fist[i][1] - 150.f) * size;
+                }
+                for (int i = 0; i < 4; i++)
+                {
+                    k[i][0] = hx + (knuckles[i][0] - 221.f) * size;
+                    k[i][1] = hy + (knuckles[i][1] - 150.f) * size;
+                }
+                firstPersonScreenPoly(f, 6, 0.f, 0.f, 58.f, mirror, skin);
+                firstPersonScreenPoly(k, 4, 0.f, 0.f, 56.f, mirror, skinShade);
+            }
         }
         return;
     }
@@ -3867,8 +4581,10 @@ static void firstPersonDrawArms()
     if (search > 0.f)
     {
         static const float arm[4][2] = { { 264, 250 }, { 202, 164 }, { 222, 154 }, { 318, 244 } };
-        static const float fist[6][2] = { { 202, 164 }, { 188, 156 }, { 186, 143 }, { 197, 135 }, { 214, 137 }, { 222, 154 } };
-        static const float knuckles[4][2] = { { 188, 156 }, { 186, 143 }, { 197, 135 }, { 200, 148 } };
+        // mao aberta: palma, bloco dos dedos (juntos) e polegar virado para o centro
+        static const float palm[4][2] = { { 202, 164 }, { 184, 147 }, { 208, 137 }, { 222, 154 } };
+        static const float flat[4][2] = { { 184, 147 }, { 171, 127 }, { 192, 118 }, { 208, 137 } };
+        static const float thumb[5][2] = { { 202, 164 }, { 188, 167 }, { 170, 159 }, { 172, 152 }, { 192, 155 } };
         for (int side = 0; side < 2; side++)
         {
             const bool mirror = side == 1;
@@ -3876,8 +4592,9 @@ static void firstPersonDrawArms()
             const float dx = move * 4.f;
             const float dy = (1.f - search) * 110.f + (mirror ? -8.f : 4.f) + move * 6.f;
             firstPersonScreenPoly(arm, 4, dx, dy, 62.f, mirror, sleeve);
-            firstPersonScreenPoly(fist, 6, dx, dy, 58.f, mirror, skin);
-            firstPersonScreenPoly(knuckles, 4, dx, dy, 56.f, mirror, skinShade);
+            firstPersonScreenPoly(palm, 4, dx, dy, 58.f, mirror, skin);
+            firstPersonScreenPoly(thumb, 5, dx, dy, 57.f, mirror, skin);
+            firstPersonScreenPoly(flat, 4, dx, dy, 56.f, mirror, skinShade);
         }
         return;
     }
@@ -3926,6 +4643,9 @@ static void firstPersonDrawArms()
             dy = pose.supportY - 144.f + (1.f - pose.aim) * 90.f;
         }
 
+        if (!grip && !support)
+            // mao livre: a que sobe para mais baixo e a que desce some da tela
+            dy = 48.f + swing * 40.f + (1.f - visible) * 90.f;
         // quando a mao sobe muito, estica o braco ate embaixo da tela
         float top[4][2], edge[4][2];
         for (int i = 0; i < 4; i++)
@@ -3934,14 +4654,31 @@ static void firstPersonDrawArms()
             edge[i][0] = armSide[i][0];
             top[i][1] = armTop[i][1] > 200.f && armTop[i][1] + dy < 245.f ? 245.f - dy : armTop[i][1];
             edge[i][1] = armSide[i][1] > 200.f && armSide[i][1] + dy < 245.f ? 245.f - dy : armSide[i][1];
+            if (grip && g_fpSwingWeight > 0.f) // no golpe a mao cruza a tela, mas o ombro fica no lugar
+            {
+                const float shoulder = -dx * 0.7f * g_fpSwingWeight;
+                if (armTop[i][1] > 200.f) top[i][0] += shoulder;
+                if (armSide[i][1] > 200.f) edge[i][0] += shoulder;
+            }
         }
         firstPersonScreenPoly(top, 4, dx, dy, 62.f, mirror, sleeve);
         firstPersonScreenPoly(edge, 4, dx, dy, 61.f, mirror, shade);
         firstPersonScreenPoly(cuffBand, 4, dx, dy, 59.f, mirror, cuff);
-        firstPersonScreenPoly(hand, 6, dx, dy, 58.f, mirror, skin);
-        firstPersonScreenPoly(fingers, 4, dx, dy, 56.f, mirror, skinShade);
+        if (grip || support) // segurando a arma: mao fechada
+        {
+            firstPersonScreenPoly(hand, 6, dx, dy, 58.f, mirror, skin);
+            firstPersonScreenPoly(fingers, 4, dx, dy, 56.f, mirror, skinShade);
+        }
+        else // correndo com a mao livre: aberta
+        {
+            firstPersonScreenPoly(emily ? emilyPalm : carnbyPalm, 4, dx, dy, 58.f, mirror, skin);
+            firstPersonScreenPoly(emily ? emilyTip : carnbyTip, 4, dx, dy, 56.f, mirror, skinShade);
+        }
     }
 }
+
+// true enquanto o menu ESC redesenha a cena dentro do quadro
+bool g_menuSceneRender = false;
 
 void AllRedraw(int flagFlip)
 {
@@ -4015,7 +4752,16 @@ void AllRedraw(int flagFlip)
                         g_hideModel = g_firstPerson && currentDrawActor == currentCameraTargetActor;
                         AffObjet(actorPtr->worldX + actorPtr->stepX, actorPtr->worldY + actorPtr->stepY, actorPtr->worldZ + actorPtr->stepZ, actorPtr->alpha, actorPtr->beta, actorPtr->gamma, bodyPtr);
                         g_hideModel = false;
-
+                        // guarda a ponta do cano enquanto os pontos do modelo do jogador estao calculados
+                        if (g_firstPerson && currentDrawActor == currentCameraTargetActor && firstPersonIsPlayer())
+                        {
+                            const int gun = firstPersonFirearm();
+                            const int point = gun == 1 ? 19 : 17; // pontos do LM_FIRE de cada arma
+                            const bool aimPose = actorPtr->ANIM == (gun == 1 ? 13 : 127);
+                            g_fpMuzzleReady = gun && aimPose && point < (int)bodyPtr->m_groups.size();
+                            if (g_fpMuzzleReady)
+                                getHotPoint(point, bodyPtr, &g_fpMuzzle);
+                        }
 
                         if (actorPtr->animActionType != 0)
                         {
@@ -4102,15 +4848,16 @@ void AllRedraw(int flagFlip)
 	if (g_firstPerson)
 	{
 		firstPersonDrawWalls();
-		if (currentCameraTargetActor != -1)
+		if (currentCameraTargetActor != -1 && firstPersonIsPlayer())
 		{
+			firstPersonUpdateShot(&ListObjets[currentCameraTargetActor]);
 			firstPersonDrawLegs();
 			firstPersonDrawArms();
 			firstPersonDrawHandItem();
 		}
 	}
 
-	if(drawTextOverlay())
+	if(!g_menuSceneRender && drawTextOverlay())
 	{
 		//addToRedrawBox();
 	}
@@ -4860,7 +5607,7 @@ int checkLineProjectionWithActors( int actorIdx, int X, int Y, int Z, int beta, 
 			break;
 		}
 
-		if(AsmCheckListCol(&localZv, &roomDataTable[room]) <= 0)
+		if(AsmCheckListCol(&localZv, &roomDataTable[room]) > 0)
 		{
 			foundFlag = -1;
 		}
