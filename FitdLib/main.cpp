@@ -3033,6 +3033,8 @@ static void firstPersonMouseTurn(tObject* actorPtr)
 
 static float g_fpPitch = 0.f;
 
+static bool firstPersonMustLookStraight(); // mirando ou arremessando
+
 // olhar para cima/baixo: inclina a camera (1024 unidades = 360 graus)
 static float firstPersonMouseLook()
 {
@@ -3045,6 +3047,17 @@ static float firstPersonMouseLook()
     if (dy > 250.f) dy = 250.f;
     if (dy < -250.f) dy = -250.f;
     g_mouseDY = 0.f;
+
+    // no jogo tudo sai reto para a frente: a visao volta ao centro e fica presa ate terminar
+    static unsigned int lastTime = 0;
+    const float elapsed = fminf((float)(timer - lastTime), 10.f); // 60 = 1 segundo
+    lastTime = timer;
+    if (firstPersonMustLookStraight())
+    {
+        const float step = 12.f * elapsed; // velocidade da volta: no maximo 0,3 segundo
+        pitch = pitch > 0.f ? fmaxf(pitch - step, 0.f) : fminf(pitch + step, 0.f);
+        return pitch;
+    }
 
     pitch -= dy * sensitivity;
     if (pitch > maxUp) pitch = maxUp;
@@ -3134,7 +3147,7 @@ static float firstPersonNoise(int a, int b)
 }
 
 // desenha um quadrilatero do mundo (coordenadas da sala atual), cortando no plano proximo
-static void firstPersonQuad(const float quad[4][3], int color)
+static void firstPersonQuad(const float quad[4][3], int color, float glassAlpha = 0.f)
 {
     const float nearZ = 60.f;
     float cam[4][3];
@@ -3180,6 +3193,11 @@ static void firstPersonQuad(const float quad[4][3], int color)
         v[2] = clipped[i][2];
         for (int k = 0; k < 3; k++)
             back[(n - 1 - i) * 3 + k] = v[k];
+    }
+    if (glassAlpha > 0.f) // vidro: mistura com o que ja esta na tela
+    {
+        osystem_drawGlass(front, n, color, glassAlpha);
+        return;
     }
     // as duas orientacoes, porque o renderizador descarta um dos lados
     osystem_fillPoly(front, n, color, 0);
@@ -3755,6 +3773,20 @@ static const sHoldStyle* firstPersonHoldStyle()
         if (style.item == inHandTable[currentInventory])
             return &style;
     return nullptr;
+}
+
+// a visao fica reta enquanto uma arma esta apontada (barra de espaco) e enquanto
+// um tiro ou objeto arremessado ainda nao saiu da mao
+static bool firstPersonMustLookStraight()
+{
+    // animAction.cpp: 4 e 5 = tiro prestes a sair, 6 e 7 = objeto ainda na mao
+    const int action = ListObjets[currentCameraTargetActor].animActionType;
+    if (action >= 4 && action <= 7)
+        return true;
+    if (!Click)
+        return false;
+    const sHoldStyle* style = firstPersonHoldStyle();
+    return firstPersonFirearm() != 0 || (style && style->kind != HOLD_ITEM);
 }
 
 // ---- golpes com arma branca e arremesso ----
@@ -4749,7 +4781,7 @@ void AllRedraw(int flagFlip)
                         }
 
                         // o modelo do jogador continua sendo calculado (ataques), so nao e desenhado
-                        g_hideModel = g_firstPerson && currentDrawActor == currentCameraTargetActor;
+                        g_hideModel = g_firstPerson && (currentDrawActor == currentCameraTargetActor || fpIsWholeWindow(actorPtr));
                         AffObjet(actorPtr->worldX + actorPtr->stepX, actorPtr->worldY + actorPtr->stepY, actorPtr->worldZ + actorPtr->stepZ, actorPtr->alpha, actorPtr->beta, actorPtr->gamma, bodyPtr);
                         g_hideModel = false;
                         // guarda a ponta do cano enquanto os pontos do modelo do jogador estao calculados
@@ -4854,6 +4886,10 @@ void AllRedraw(int flagFlip)
 			firstPersonDrawLegs();
 			firstPersonDrawArms();
 			firstPersonDrawHandItem();
+		}
+		else if (currentCameraTargetActor != -1 && g_gameId == AITD1 && g_currentFloor == 0 && currentRoom == 0)
+		{
+			fpWindowGlass(); // visao da criatura: por ultimo, para a sala aparecer atraves do vidro
 		}
 	}
 

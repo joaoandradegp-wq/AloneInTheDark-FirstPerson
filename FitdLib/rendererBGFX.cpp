@@ -937,6 +937,50 @@ static float fpDepth(float z)
     return z > 50.f ? 40960.f * (1.f - 50.f / z) : 0.f;
 }
 
+// poligono meio transparente (alpha de 0 a 1), misturado com o que ja foi desenhado
+void osystem_drawGlass(const float* buffer, int numPoint, unsigned char color, float alpha)
+{
+    osystem_flushPendingPrimitives();
+
+    bgfx::VertexLayout layout;
+    layout
+        .begin()
+        .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .end();
+
+    const int numVertices = (numPoint - 2) * 3;
+    bgfx::TransientVertexBuffer transientBuffer;
+    bgfx::allocTransientVertexBuffer(&transientBuffer, numVertices, layout);
+
+    polyVertex* pVertex = (polyVertex*)transientBuffer.data;
+    for (int i = 0; i < numPoint - 2; i++)
+    {
+        const int corner[3] = { 0, i + 1, i + 2 };
+        for (int k = 0; k < 3; k++, pVertex++)
+        {
+            pVertex->X = buffer[corner[k] * 3 + 0];
+            pVertex->Y = buffer[corner[k] * 3 + 1];
+            pVertex->Z = fpDepth(buffer[corner[k] * 3 + 2]);
+            pVertex->U = (color & 0xF) / 15.f;
+            pVertex->V = ((color & 0xF0) >> 4) / 15.f;
+        }
+    }
+
+    static bgfx::UniformHandle paletteTextureUniform = BGFX_INVALID_HANDLE;
+    if (!bgfx::isValid(paletteTextureUniform))
+        paletteTextureUniform = bgfx::createUniform("s_paletteTexture", bgfx::UniformType::Sampler);
+
+    const uint32_t factor = (uint32_t)(alpha * 255.f) * 0x01010101u;
+    bgfx::setState(0 | BGFX_STATE_WRITE_RGB
+        | BGFX_STATE_DEPTH_TEST_LEQUAL
+        | BGFX_STATE_MSAA
+        | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_FACTOR, BGFX_STATE_BLEND_INV_FACTOR), factor);
+    bgfx::setTexture(1, paletteTextureUniform, g_paletteTexture);
+    bgfx::setVertexBuffer(0, &transientBuffer);
+    bgfx::submit(gameViewId, getFlatShader());
+}
+
 void osystem_fillPoly(float* buffer, int numPoint, unsigned char color, u8 polyType)
 {
 #define MAX_POINTS_PER_POLY 50

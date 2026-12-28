@@ -563,6 +563,16 @@ void processTrack(void)
                 }
             case TL_COL_ON:
                 {
+                    // Criaturas que pulam pela janela (caminhos 1 e 2 do AITD1): em computador rapido
+                    // a colisao voltava com elas ainda dentro da parede, e ficavam presas para sempre.
+                    // Espera o salto sair da parede antes de ligar a colisao.
+                    if (g_gameId == AITD1
+                        && (currentProcessedActorPtr->trackNumber == 1 || currentProcessedActorPtr->trackNumber == 2)
+                        && AsmCheckListCol(&currentProcessedActorPtr->zv, &roomDataTable[currentProcessedActorPtr->room]))
+                    {
+                        break;
+                    }
+
                     currentProcessedActorPtr->dynFlags |= 1;
                     currentProcessedActorPtr->positionInTrack++;
                     break;

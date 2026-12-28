@@ -1929,6 +1929,14 @@ void processLife(int lifeNum, bool callFoundLife)
                 appendFormated("LM_CAMERA_TARGET ");
                 lifeTempVar1 = readNextArgument("Target");
 
+                // No original estas ordens so mostravam a criatura; em 1a pessoa viravam a visao dela.
+                // A camera continua no jogador para: zumbi do alcapao do sotao (objeto 9) e os
+                // 2 monstros com asas do 1o andar, quando morrem (objetos 64 e 65).
+                extern bool g_firstPerson;
+                if (g_firstPerson && g_gameId == AITD1
+                    && (lifeTempVar1 == 9 || lifeTempVar1 == 64 || lifeTempVar1 == 65))
+                    break;
+
                 if (lifeTempVar1 != currentWorldTarget) // same target
                 {
                     lifeTempVar2 = ListWorldObjets[lifeTempVar1].objIndex;

@@ -255,7 +255,7 @@ static void fpShadow(float x1, float x2, float z1, float z2)
 }
 
 // pedaco de parede com as mesmas faixas de tom do resto (colunas de 400, 5 alturas)
-static void fpWallPiece(float x1, float x2, float y1, float y2, float floorY, float ceilingY)
+static void fpWallPiece(float x1, float x2, float y1, float y2, float z, float floorY, float ceilingY)
 {
     int colorA = firstPersonColor(98, 58, 62), colorB = firstPersonColor(82, 46, 52);
     const float light[5] = { 0.76f, 0.92f, 1.02f, 0.97f, 0.83f }; // do teto ao chao
@@ -273,22 +273,111 @@ static void fpWallPiece(float x1, float x2, float y1, float y2, float floorY, fl
             float ya = top > y1 ? top : y1;
             float yb = bottom < y2 ? bottom : y2;
             if (yb > ya)
-                fpQ(xa, ya, 5000, xb, ya, 5000, xb, yb, 5000, xa, yb, 5000,
+                fpQ(xa, ya, z, xb, ya, z, xb, yb, z, xa, yb, z,
                     firstPersonShade((column & 1) ? colorA : colorB, light[r]));
         }
     }
 }
 
-// parede em volta da janela; a moldura e um objeto 3D do proprio jogo
+// a janela e o objeto 7 do jogo: modelo 5 = inteira, modelo 6 = quebrada pela criatura
+static bool fpIsWholeWindow(const tObject* actor)
+{
+    return g_gameId == AITD1 && g_currentFloor == 0 && actor->indexInWorld == 7 && actor->bodyNum == 5;
+}
+
+static bool fpWindowIsWhole()
+{
+    return ListWorldObjets[7].body == 5;
+}
+
+// medidas do modelo original: 4 vidros iguais, de 550 x 400
+static const float fpPaneX[2][2] = { { -650, -100 }, { 100, 650 } };
+static const float fpPaneY[2][2] = { { -1900, -1500 }, { -1300, -900 } };
+static const float fpGlassZ = 5040;
+
+// moldura chanfrada em volta dos 4 vidros; zRim = borda de fora do chanfro
+static void fpWindowFrame(float zRim)
+{
+    const float z = fpGlassZ;
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+        {
+            const float X1 = i ? 0.f : -750.f, X2 = X1 + 750.f, Y1 = j ? -1400.f : -2000.f, Y2 = Y1 + 600.f;
+            const float x1 = fpPaneX[i][0], x2 = fpPaneX[i][1], y1 = fpPaneY[j][0], y2 = fpPaneY[j][1];
+            fpQ(X1, Y1, zRim, X2, Y1, zRim, x2, y1, z, x1, y1, z, 45); // cores do modelo original
+            fpQ(X1, Y2, zRim, X2, Y2, zRim, x2, y2, z, x1, y2, z, 42);
+            fpQ(X1, Y1, zRim, X1, Y2, zRim, x1, y2, z, x1, y1, z, 43);
+            fpQ(X2, Y1, zRim, X2, Y2, zRim, x2, y2, z, x2, y1, z, 40);
+        }
+}
+
+// parede em volta da janela, moldura e vidros
 static void fpWindowWall(float floorY, float ceilingY)
 {
-    int glass = firstPersonColor(22, 34, 30), dark = firstPersonColor(60, 32, 38);
-    fpWallPiece(-700, 800, ceilingY, -1960, floorY, ceilingY); // em cima
-    fpWallPiece(-700, -425, -1960, -800, floorY, ceilingY);    // lados
-    fpWallPiece(680, 800, -1960, -800, floorY, ceilingY);
-    fpWallPiece(-700, 800, -800, floorY, floorY, ceilingY);    // embaixo
-    fpQ(-425, -1960, 5120, 680, -1960, 5120, 680, -800, 5120, -425, -800, 5120, glass);
-    fpQ(-425, -1960, 5000, 680, -1960, 5000, 680, -1960, 5120, -425, -1960, 5120, dark);
+    const int glass = firstPersonColor(22, 34, 30), dark = firstPersonColor(60, 32, 38);
+    const bool whole = fpWindowIsWhole();
+
+    // lado de dentro; o vao vai de -700 a 750 (a parede do jogo termina em -700)
+    fpWallPiece(-700, 800, ceilingY, -2000, 5000, floorY, ceilingY);
+    fpWallPiece(750, 800, -2000, -800, 5000, floorY, ceilingY);
+    fpWallPiece(-700, 800, -800, floorY, 5000, floorY, ceilingY);
+
+    if (firstPersonIsPlayer())
+    {
+        if (whole)
+        {
+            // um pouco para fora da parede, para a moldura aparecer inteira dos dois lados
+            const float rim = 4940;
+            fpWindowFrame(rim);
+            fpQ(-750, -2000, rim, 750, -2000, rim, 750, -2000, 5000, -750, -2000, 5000, 40);
+            fpQ(-750, -800, rim, 750, -800, rim, 750, -800, 5000, -750, -800, 5000, 40);
+            fpQ(-750, -2000, rim, -750, -800, rim, -750, -800, 5000, -750, -2000, 5000, 40);
+            fpQ(750, -2000, rim, 750, -800, rim, 750, -800, 5000, 750, -2000, 5000, 40);
+            for (int i = 0; i < 2; i++)
+                for (int j = 0; j < 2; j++)
+                    fpQ(fpPaneX[i][0], fpPaneY[j][0], fpGlassZ, fpPaneX[i][1], fpPaneY[j][0], fpGlassZ,
+                        fpPaneX[i][1], fpPaneY[j][1], fpGlassZ, fpPaneX[i][0], fpPaneY[j][1], fpGlassZ, glass);
+        }
+        else // quebrada: so a noite atras dos pedacos
+        {
+            fpQ(-700, -2000, 5120, 750, -2000, 5120, 750, -800, 5120, -700, -800, 5120, glass);
+            fpQ(-700, -2000, 5000, 750, -2000, 5000, 750, -2000, 5120, -700, -2000, 5120, dark);
+        }
+        return;
+    }
+
+    // lado de fora: a parede tem 300 de grossura, com um vao simetrico de -700 a 700
+    fpWallPiece(-700, 800, ceilingY, -1950, 5300, floorY, ceilingY);
+    fpWallPiece(700, 800, -1950, -850, 5300, floorY, ceilingY);
+    fpWallPiece(-700, 800, -850, floorY, 5300, floorY, ceilingY);
+    fpQ(-700, -1950, 5160, 700, -1950, 5160, 700, -1950, 5300, -700, -1950, 5300, dark);
+    fpQ(-700, -850, 5160, 700, -850, 5160, 700, -850, 5300, -700, -850, 5300, dark);
+    fpQ(700, -1950, 5160, 700, -850, 5160, 700, -850, 5300, 700, -1950, 5300, dark);
+    if (whole)
+        fpWindowFrame(5160);
+}
+
+// vidro visto de fora: um tom esverdeado leve e dois reflexos em diagonal
+static void fpWindowGlass()
+{
+    if (!fpWindowIsWhole())
+        return;
+    const int tint = firstPersonColor(110, 140, 135), shine = firstPersonColor(210, 225, 220);
+    const float z = fpGlassZ;
+    for (int i = 0; i < 2; i++)
+        for (int j = 0; j < 2; j++)
+        {
+            const float x1 = fpPaneX[i][0], x2 = fpPaneX[i][1], y1 = fpPaneY[j][0], y2 = fpPaneY[j][1];
+            const float pane[4][3] = { { x1, y1, z }, { x2, y1, z }, { x2, y2, z }, { x1, y2, z } };
+            firstPersonQuad(pane, tint, 0.28f);
+            const float streak[2][2] = { { 230, 90 }, { 370, 35 } }; // inicio e largura
+            for (const auto& s : streak)
+            {
+                const float a = x1 + s[0], b = a + s[1], slant = 200;
+                const float q[4][3] = { { a, y1, z + 2 }, { b, y1, z + 2 }, { b - slant, y2, z + 2 }, { a - slant, y2, z + 2 } };
+                firstPersonQuad(q, shine, 0.22f);
+            }
+        }
 }
 
 static void fpDrawAttic(const float rug[4][2], const float trap[4][2], float floorY, float ceilingY)
